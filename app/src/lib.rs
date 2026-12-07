@@ -1,4 +1,5 @@
 pub mod app;
+pub mod commands;
 pub mod geometry;
 pub mod home;
 pub mod layout;
