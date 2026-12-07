@@ -1,3 +1,4 @@
+import { Palette } from "std-widgets.slint";
 import { DocumentView, PageItem, StatusBar, Toolbar } from "viewer.slint";
 
 export { PageItem }
@@ -25,6 +26,9 @@ export component MainWindow inherits Window {
     callback zoom-set <=> toolbar.zoom-set;
     callback rotate <=> toolbar.rotate;
     callback mode-set <=> toolbar.mode-set;
+    in-out property <string> theme <=> toolbar.theme;
+    // Rust saves the choice; the scheme itself is applied here.
+    callback theme-changed(string);
     callback goto-page(int);
     // (key, ctrl-or-meta, shift) -> handled; key uses the names shortcuts::resolve expects.
     callback shortcut(string, bool, bool) -> bool;
@@ -54,7 +58,16 @@ export component MainWindow inherits Window {
         }
     }
 
+    function apply-theme() {
+        Palette.color-scheme = root.theme == "light" ? ColorScheme.light : root.theme == "dark" ? ColorScheme.dark : ColorScheme.unknown;
+    }
+    changed theme => {
+        root.apply-theme();
+        root.theme-changed(root.theme);
+    }
+
     init => {
+        root.apply-theme();
         keys.focus();
     }
 }

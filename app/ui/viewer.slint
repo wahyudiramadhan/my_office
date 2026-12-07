@@ -1,4 +1,4 @@
-import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export struct PageItem {
     index: int,
@@ -19,7 +19,8 @@ export component DocumentView inherits Rectangle {
     out property <length> visible-height <=> sv.visible-height;
     callback viewport-changed(length /* scroll-y */, length /* w */, length /* h */);
 
-    background: #6b6b6b;
+    // derived from Palette so it follows light/dark, including "System" (scheme unknown)
+    background: Palette.background.darker(0.6);
 
     sv := ScrollView {
         content-width: max(root.content-width, self.visible-width);
@@ -42,7 +43,7 @@ export component DocumentView inherits Rectangle {
             height: p.h;
             background: white;
             border-width: p.loaded ? 0px : 1px;
-            border-color: #9a9a9a;
+            border-color: Palette.border;
             Image {
                 width: parent.width;
                 height: parent.height;
@@ -66,11 +67,13 @@ export component Toolbar inherits Rectangle {
     callback zoom-set(string /* "1.25" | "width" | "page" */);
     callback rotate();
     callback mode-set(string /* "single" | "continuous" | "two-page" */);
+    in-out property <string> theme: "system"; // "system" | "light" | "dark"
 
     property <[string]> zoom-values: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4", "width", "page"];
     property <[string]> mode-values: ["single", "continuous", "two-page"];
+    property <[string]> theme-values: ["system", "light", "dark"];
 
-    background: #f3f3f3;
+    background: Palette.alternate-background;
     HorizontalLayout {
         padding: 4px;
         spacing: 4px;
@@ -102,6 +105,12 @@ export component Toolbar inherits Rectangle {
             current-index: 1;
             selected => { root.mode-set(root.mode-values[self.current-index]); }
         }
+        ComboBox {
+            accessible-label: @tr("Theme");
+            model: [@tr("System"), @tr("Light"), @tr("Dark")];
+            current-index: root.theme == "light" ? 1 : root.theme == "dark" ? 2 : 0;
+            selected => { root.theme = root.theme-values[self.current-index]; }
+        }
     }
 }
 
@@ -111,7 +120,7 @@ export component StatusBar inherits Rectangle {
     in property <int> zoom-percent;
     callback goto-page(int);
 
-    background: #f3f3f3;
+    background: Palette.alternate-background;
     HorizontalLayout {
         padding: 4px;
         spacing: 6px;

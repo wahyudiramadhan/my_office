@@ -5,6 +5,7 @@ pub mod open_flow;
 pub mod page_cache;
 pub mod recent;
 pub mod search_nav;
+pub mod settings;
 pub mod shortcuts;
 pub mod tabs;
 pub mod worker;
