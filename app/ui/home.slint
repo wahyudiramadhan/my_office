@@ -47,9 +47,10 @@ component RailItem inherits Rectangle {
             color: Palette.foreground;
         }
     }
+    // stays enabled so disabled items still report hover (for the "Coming soon" tooltip)
     ta := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled { root.clicked(); } }
     }
 }
 
@@ -110,9 +111,12 @@ export component Home inherits Rectangle {
     callback query-changed(string);
     callback show-viewer();
 
-    property <length> loc-col: 200px;
-    property <length> when-col: 140px;
-    property <length> size-col: 72px;
+    // fixed-narrow so all four columns fit at the 800px window minimum; Name stretches
+    property <length> loc-col: 110px;
+    property <length> when-col: 100px;
+    property <length> size-col: 60px;
+    property <length> col-gap: 12px;
+    property <length> bar-room: 14px; // shortcut: fluent ScrollView bar width; a wider bar in another style misaligns by the difference
 
     background: Palette.background;
 
@@ -193,11 +197,12 @@ export component Home inherits Rectangle {
                 color: Palette.foreground;
             }
             HorizontalLayout {
-                spacing: 16px;
+                spacing: root.col-gap;
                 height: 28px;
-                Text { horizontal-stretch: 1; min-width: 120px; text: @tr("Name"); vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
-                Text { width: root.loc-col; text: @tr("Location"); vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
-                Text { width: root.when-col; text: @tr("Last opened"); vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
+                padding-right: root.bar-room;
+                Text { horizontal-stretch: 1; min-width: 60px; overflow: elide; text: @tr("Name"); vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
+                Text { width: root.loc-col; text: @tr("Location"); overflow: elide; vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
+                Text { width: root.when-col; text: @tr("Last opened"); overflow: elide; vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
                 Text { width: root.size-col; text: @tr("Size"); vertical-alignment: center; horizontal-alignment: right; color: Palette.foreground.transparentize(0.35); }
             }
             Rectangle { height: 1px; background: Palette.border; }
@@ -205,9 +210,7 @@ export component Home inherits Rectangle {
                 vertical-stretch: 1;
                 for r in root.recent: Rectangle {
                     height: r.kind == 2 ? 160px : r.kind == 0 ? 40px : 44px;
-                    background: r.kind == 1 && row-ta.has-hover && root.engine-ready ? Palette.foreground.transparentize(0.93) : transparent;
                     if r.kind == 0: Text {
-                        x: 0px;
                         text: r.name;
                         font-weight: 700;
                         vertical-alignment: bottom;
@@ -217,37 +220,45 @@ export component Home inherits Rectangle {
                     }
                     if r.kind == 2: Text {
                         text: r.name;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
                         color: Palette.foreground.transparentize(0.45);
                     }
-                    if r.kind == 1: HorizontalLayout {
-                        spacing: 16px;
-                        opacity: root.engine-ready ? 1 : 0.5;
+                    if r.kind == 1: Rectangle {
+                        background: row-ta.has-hover && root.engine-ready ? Palette.foreground.transparentize(0.93) : transparent;
+                        accessible-role: button;
+                        accessible-enabled: root.engine-ready;
+                        accessible-label: r.name;
+                        accessible-action-default => { if root.engine-ready { root.open-recent(r.key); } }
                         HorizontalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 8px;
-                            Rectangle {
-                                width: 20px;
-                                height: 20px;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 4px;
-                                background: #e5484d;
-                                Text { text: "P"; color: white; font-weight: 700; font-size: 11px; }
+                            spacing: root.col-gap;
+                            // the list narrows by the scrollbar width when it shows; keep columns under the header
+                            padding-right: max(0px, root.bar-room - (list.width - list.visible-width));
+                            opacity: root.engine-ready ? 1 : 0.5;
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 60px;
+                                spacing: 8px;
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 4px;
+                                    background: #e5484d;
+                                    Text { text: "P"; color: white; font-weight: 700; font-size: 11px; }
+                                }
+                                Text { text: r.name; vertical-alignment: center; overflow: elide; color: Palette.foreground; }
                             }
-                            Text { text: r.name; vertical-alignment: center; overflow: elide; color: Palette.foreground; }
+                            Text { width: root.loc-col; text: r.location; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(0.35); }
+                            Text { width: root.when-col; text: r.when; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(0.35); }
+                            Text { width: root.size-col; text: r.size; vertical-alignment: center; horizontal-alignment: right; color: Palette.foreground.transparentize(0.35); }
                         }
-                        Text { width: root.loc-col; text: r.location; vertical-alignment: center; overflow: elide; color: Palette.foreground.transparentize(0.35); }
-                        Text { width: root.when-col; text: r.when; vertical-alignment: center; color: Palette.foreground.transparentize(0.35); }
-                        Text { width: root.size-col; text: r.size; vertical-alignment: center; horizontal-alignment: right; color: Palette.foreground.transparentize(0.35); }
+                        row-ta := TouchArea {
+                            enabled: root.engine-ready;
+                            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => { root.open-recent(r.key); }
+                        }
                     }
-                    row-ta := TouchArea {
-                        enabled: r.kind == 1 && root.engine-ready;
-                        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                        clicked => { root.open-recent(r.key); }
-                    }
-                    accessible-role: button;
-                    accessible-enabled: r.kind == 1 && root.engine-ready;
-                    accessible-label: r.name;
-                    accessible-action-default => { if r.kind == 1 && root.engine-ready { root.open-recent(r.key); } }
                 }
             }
         }
@@ -257,12 +268,14 @@ export component Home inherits Rectangle {
     property <length> tip-y: docs.hovered ? docs.y : sheets.hovered ? sheets.y : slides.y;
     if docs.hovered || sheets.hovered || slides.hovered: Rectangle {
         x: 62px;
-        y: root.tip-y + 6px + 18px;
+        y: root.tip-y + 18px; // item y already includes the rail padding; centres on the 60px item
         width: tip.preferred-width + 16px;
         height: 24px;
         border-radius: 4px;
         background: Palette.foreground;
         tip := Text {
+            horizontal-alignment: center;
+            vertical-alignment: center;
             text: @tr("Coming soon");
             font-size: 12px;
             color: Palette.background;
