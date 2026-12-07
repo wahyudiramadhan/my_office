@@ -1,0 +1,199 @@
+import { LineEdit, Palette } from "std-widgets.slint";
+
+component RailButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 32px;
+    height: 28px;
+    border-radius: 6px;
+    background: root.active ? Palette.accent-background.with-alpha(0.2)
+        : ta.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        width: 16px;
+        height: 16px;
+        opacity: root.enabled ? 1 : 0.4;
+        source: root.icon;
+        colorize: root.active ? Palette.accent-background : Palette.foreground;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component ModeItem inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: 28px;
+    background: ta.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 10px;
+        text: root.label;
+        font-size: 13px;
+        color: Palette.foreground;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Rail inherits Rectangle {
+    in-out property <string> panel; // the open right panel, "" = none
+    in property <int> page;
+    in property <int> page-count;
+    in property <int> zoom-percent;
+    callback run-command(string);
+    callback goto-page(int);
+
+    // Fit toggles between width and page; remembers which one it applied last.
+    property <bool> fit-is-page: false;
+
+    width: 48px;
+    background: Palette.alternate-background;
+    Rectangle {
+        width: 1px;
+        background: Palette.foreground.with-alpha(0.12);
+    }
+
+    VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        alignment: start;
+        for p[i] in [
+            { id: "comments", icon: @image-url("icons/message-square.svg"), label: @tr("Comments") },
+            { id: "bookmarks", icon: @image-url("icons/bookmark.svg"), label: @tr("Bookmarks") },
+            { id: "pages", icon: @image-url("icons/copy.svg"), label: @tr("Pages") },
+            { id: "form", icon: @image-url("icons/text-cursor-input.svg"), label: @tr("Form") },
+            { id: "layers", icon: @image-url("icons/layers.svg"), label: @tr("Layers") },
+            { id: "attachments", icon: @image-url("icons/paperclip.svg"), label: @tr("Attachments") },
+        ]: HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: p.icon;
+                label: p.label;
+                active: root.panel == p.id;
+                clicked => { root.panel = root.panel == p.id ? "" : p.id; }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            alignment: center;
+            le := LineEdit {
+                width: 40px;
+                height: 26px;
+                font-size: 12px;
+                input-type: number;
+                horizontal-alignment: center;
+                text: root.page;
+                accessible-label: @tr("Page number");
+                accepted(t) => { root.goto-page(t.to-float()); }
+            }
+        }
+        Text {
+            text: root.page-count;
+            font-size: 12px;
+            color: Palette.foreground.with-alpha(0.7);
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: @image-url("icons/chevron-up.svg");
+                label: @tr("Previous page");
+                clicked => { root.run-command("page.prev"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: @image-url("icons/chevron-down.svg");
+                label: @tr("Next page");
+                clicked => { root.run-command("page.next"); }
+            }
+        }
+        Text {
+            text: root.zoom-percent + "%";
+            font-size: 12px;
+            color: Palette.foreground;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            mode-btn := RailButton {
+                icon: @image-url("icons/columns-2.svg");
+                label: @tr("View mode");
+                clicked => { mode-menu.show(); }
+                mode-menu := PopupWindow {
+                    x: -140px;
+                    y: 0px;
+                    width: 136px;
+                    Rectangle {
+                        background: Palette.background;
+                        border-width: 1px;
+                        border-color: Palette.foreground.with-alpha(0.2);
+                        border-radius: 6px;
+                        VerticalLayout {
+                            padding: 4px;
+                            ModeItem {
+                                label: @tr("Single page");
+                                clicked => { root.run-command("view.single"); }
+                            }
+                            ModeItem {
+                                label: @tr("Continuous");
+                                clicked => { root.run-command("view.continuous"); }
+                            }
+                            ModeItem {
+                                label: @tr("Two pages");
+                                clicked => { root.run-command("view.two-page"); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: root.fit-is-page ? @image-url("icons/move-horizontal.svg") : @image-url("icons/maximize.svg");
+                label: root.fit-is-page ? @tr("Fit width") : @tr("Fit page");
+                clicked => {
+                    root.fit-is-page = !root.fit-is-page;
+                    root.run-command(root.fit-is-page ? "view.fit-page" : "view.fit-width");
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: @image-url("icons/rotate-cw.svg");
+                label: @tr("Rotate");
+                clicked => { root.run-command("view.rotate"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: @image-url("icons/zoom-in.svg");
+                label: @tr("Zoom in");
+                clicked => { root.run-command("view.zoom-in"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            RailButton {
+                icon: @image-url("icons/zoom-out.svg");
+                label: @tr("Zoom out");
+                clicked => { root.run-command("view.zoom-out"); }
+            }
+        }
+    }
+
+    // LineEdit.text is in-out, so typing breaks the binding; re-sync on page changes.
+    changed page => { le.text = root.page; }
+}

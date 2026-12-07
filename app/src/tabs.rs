@@ -95,6 +95,7 @@ impl Tabs {
             TabAction::SetMode(m) => {
                 if let Some(t) = self.active_mut() {
                     t.mode = m;
+                    t.read_prev = None; // an explicit choice (even inside Read) must survive leaving Read
                 }
             }
             TabAction::SetPage(p) => {
@@ -218,6 +219,15 @@ mod tests {
         t.apply(TabAction::Activate(DocId(1)));
         t.apply(TabAction::LeaveRead);
         assert_eq!(t.active_tab().unwrap().mode, ViewMode::Continuous);
+    }
+
+    #[test]
+    fn set_mode_in_read_clears_read_prev() {
+        let mut t = three();
+        t.apply(TabAction::EnterRead);
+        t.apply(TabAction::SetMode(ViewMode::Single));
+        t.apply(TabAction::LeaveRead);
+        assert_eq!(t.active_tab().unwrap().mode, ViewMode::Single);
     }
 
     #[test]

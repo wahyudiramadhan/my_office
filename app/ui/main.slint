@@ -1,6 +1,8 @@
 import { Palette } from "std-widgets.slint";
-import { DocumentView, HighlightRect, PageItem, SearchBar, StatusBar, Toolbar } from "viewer.slint";
-import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
+import { DocumentView, HighlightRect, PageItem, SearchBar } from "viewer.slint";
+import { OutlineRow, ThumbItem } from "sidebar.slint";
+import { Rail } from "rail.slint";
+import { RightPanel } from "rightpanel.slint";
 import { Home, RecentRow } from "home.slint";
 import { CommandItem } from "commands.slint";
 import { Toast } from "toast.slint";
@@ -45,27 +47,27 @@ export component MainWindow inherits Window {
         search.focus-input();
     }
 
-    in property <int> page <=> status.page;
-    in property <int> page-count <=> status.page-count;
-    in property <int> zoom-percent <=> status.zoom-percent;
+    in property <int> page <=> rail.page;
+    in property <int> page-count <=> rail.page-count;
+    in property <int> zoom-percent <=> rail.zoom-percent;
 
-    in property <[ThumbItem]> thumbs <=> sidebar.thumbs;
-    in property <[OutlineRow]> outline <=> sidebar.outline;
-    in property <int> active-page <=> sidebar.active-page;
-    out property <length> thumb-row-height <=> sidebar.thumb-row-height;
-    out property <length> thumbs-scroll-y <=> sidebar.thumbs-scroll-y;
-    out property <length> thumbs-view-height <=> sidebar.thumbs-view-height;
+    in property <[ThumbItem]> thumbs <=> rpanel.thumbs;
+    in property <[OutlineRow]> outline <=> rpanel.outline;
+    in property <int> active-page <=> rpanel.active-page;
+    out property <length> thumb-row-height <=> rpanel.thumb-row-height;
+    out property <length> thumbs-scroll-y <=> rpanel.thumbs-scroll-y;
+    out property <length> thumbs-view-height <=> rpanel.thumbs-view-height;
 
     callback viewport-changed <=> view.viewport-changed;
-    callback navigate <=> sidebar.navigate;
-    callback toggle-outline <=> sidebar.toggle-outline;
-    callback thumbs-viewport-changed <=> sidebar.thumbs-viewport-changed;
-    callback zoom-in <=> toolbar.zoom-in;
-    callback zoom-out <=> toolbar.zoom-out;
-    callback zoom-set <=> toolbar.zoom-set;
-    callback rotate <=> toolbar.rotate;
-    callback mode-set <=> toolbar.mode-set;
-    in-out property <string> theme <=> toolbar.theme;
+    callback navigate(int /* page index */);
+    callback toggle-outline <=> rpanel.toggle-outline;
+    callback thumbs-viewport-changed <=> rpanel.thumbs-viewport-changed;
+    // No Slint caller any more: run_command invokes these so the logic lives in Rust once.
+    callback zoom-in();
+    callback zoom-out();
+    callback rotate();
+    callback mode-set(string /* "single" | "continuous" | "two-page" */);
+    in-out property <string> theme: "system"; // "system" | "light" | "dark"
     // Rust saves the choice; the scheme itself is applied here.
     callback theme-changed(string);
     callback goto-page(int);
@@ -87,9 +89,23 @@ export component MainWindow inherits Window {
     callback mode-changed(string);
     in property <[CommandItem]> tools;
     in-out property <bool> left-open: true;
+    in-out property <string> right-panel: "" /* "" | "comments" | "bookmarks" | "pages" | "form" | "layers" | "attachments" */;
     in-out property <string> tool: "select";
     // Task 9 adds `organize-open` to this condition
     property <bool> panels-visible: root.mode != "read" && root.left-open;
+    // Read mode hides the right panel but keeps the rail
+    property <bool> right-shown: root.mode != "read" && root.right-panel != "";
+    // narrow windows have room for one side panel only
+    changed right-panel => {
+        if root.right-panel != "" && root.width < 1100px {
+            root.left-open = false;
+        }
+    }
+    changed left-open => {
+        if root.left-open && root.width < 1100px {
+            root.right-panel = "";
+        }
+    }
     in property <string> info-text <=> modebar.info-text;
     in property <string> about-version <=> modebar.about-version;
     in property <string> find-shortcut <=> modebar.find-shortcut;
@@ -155,7 +171,6 @@ export component MainWindow inherits Window {
                         root.mode-changed(m);
                     }
                 }
-                toolbar := Toolbar { }
                 HorizontalLayout {
                     vertical-stretch: 1;
                     if root.panels-visible: ToolsPanel {
@@ -163,9 +178,6 @@ export component MainWindow inherits Window {
                         tools: root.tools;
                         close => { root.left-open = false; }
                         run-command(id) => { root.run-command(id); }
-                    }
-                    sidebar := Sidebar {
-                        width: 152px;
                     }
                     VerticalLayout {
                         search := SearchBar {
@@ -194,11 +206,22 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                }
-                status := StatusBar {
-                    goto-page(n) => {
-                        root.goto-page(n);
-                        keys.focus();
+                    // always instantiated: Rust reads the thumbnail list's size from it
+                    rpanel := RightPanel {
+                        visible: root.right-shown;
+                        width: root.right-shown ? 320px : 0px;
+                        kind: root.right-panel;
+                        thumbs-shown: root.right-shown;
+                        navigate(p) => { root.navigate(p); }
+                        close => { root.right-panel = ""; }
+                    }
+                    rail := Rail {
+                        panel <=> root.right-panel;
+                        run-command(id) => { root.run-command(id); }
+                        goto-page(n) => {
+                            root.goto-page(n);
+                            keys.focus();
+                        }
                     }
                 }
             }

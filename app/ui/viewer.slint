@@ -1,4 +1,4 @@
-import { Button, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export struct PageItem {
     index: int,
@@ -122,92 +122,6 @@ export component DocumentView inherits Rectangle {
     changed scroll-y => {
         sv.content-y = -root.scroll-y;
         root.viewport-changed(root.scroll-y, sv.visible-width, sv.visible-height);
-    }
-}
-
-export component Toolbar inherits Rectangle {
-    callback zoom-in();
-    callback zoom-out();
-    callback zoom-set(string /* "1.25" | "width" | "page" */);
-    callback rotate();
-    callback mode-set(string /* "single" | "continuous" | "two-page" */);
-    in-out property <string> theme: "system"; // "system" | "light" | "dark"
-
-    property <[string]> zoom-values: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4", "width", "page"];
-    property <[string]> mode-values: ["single", "continuous", "two-page"];
-    property <[string]> theme-values: ["system", "light", "dark"];
-
-    background: Palette.alternate-background;
-    HorizontalLayout {
-        padding: 4px;
-        spacing: 4px;
-        alignment: start;
-        Button {
-            text: "−";
-            accessible-label: @tr("Zoom out");
-            clicked => { root.zoom-out(); }
-        }
-        Button {
-            text: "+";
-            accessible-label: @tr("Zoom in");
-            clicked => { root.zoom-in(); }
-        }
-        ComboBox {
-            accessible-label: @tr("Zoom");
-            model: ["25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%", @tr("Fit width"), @tr("Fit page")];
-            current-index: 9;
-            selected => { root.zoom-set(root.zoom-values[self.current-index]); }
-        }
-        Button {
-            text: "⟳";
-            accessible-label: @tr("Rotate");
-            clicked => { root.rotate(); }
-        }
-        ComboBox {
-            accessible-label: @tr("View mode");
-            model: [@tr("Single page"), @tr("Continuous"), @tr("Two pages")];
-            current-index: 1;
-            selected => { root.mode-set(root.mode-values[self.current-index]); }
-        }
-        ComboBox {
-            accessible-label: @tr("Theme");
-            model: [@tr("System"), @tr("Light"), @tr("Dark")];
-            current-index: root.theme == "light" ? 1 : root.theme == "dark" ? 2 : 0;
-            selected => { root.theme = root.theme-values[self.current-index]; }
-        }
-    }
-}
-
-export component StatusBar inherits Rectangle {
-    in property <int> page;
-    in property <int> page-count;
-    in property <int> zoom-percent;
-    callback goto-page(int);
-
-    background: Palette.alternate-background;
-    HorizontalLayout {
-        padding: 4px;
-        spacing: 6px;
-        alignment: start;
-        le := LineEdit {
-            width: 64px;
-            input-type: number;
-            text: root.page;
-            accessible-label: @tr("Page number");
-            accepted(t) => { root.goto-page(t.to-float()); }
-        }
-        Text {
-            vertical-alignment: center;
-            text: @tr("of {}", root.page-count);
-        }
-        Text {
-            vertical-alignment: center;
-            text: root.zoom-percent + "%";
-        }
-    }
-    // LineEdit.text is in-out, so typing breaks the binding; re-sync on page changes.
-    changed page => {
-        le.text = root.page;
     }
 }
 

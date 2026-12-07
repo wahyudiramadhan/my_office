@@ -598,6 +598,8 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 s.scroll_y = 0.0;
                 ui.set_scroll_y(0.0);
                 ui.set_show_home(false);
+                ui.set_left_open(true);
+                ui.set_right_panel("".into());
                 refresh_recent(ui, &s);
             }
             // shortcut: errors go to stderr until Task 11 adds dialogs/toasts via open_flow
@@ -963,14 +965,6 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_zoom_in, |ui, st| act(&ui, st, |s| current_zoom(s).map(|z| TabAction::SetZoom(next_zoom(z, 1))), true));
     on!(on_zoom_out, |ui, st| act(&ui, st, |s| current_zoom(s).map(|z| TabAction::SetZoom(next_zoom(z, -1))), true));
-    on!(on_zoom_set, |ui, st, v| {
-        let a = match v.as_str() {
-            "width" => Some(TabAction::SetFit(Fit::Width)),
-            "page" => Some(TabAction::SetFit(Fit::Page)),
-            z => z.parse().ok().map(TabAction::SetZoom),
-        };
-        act(&ui, st, |_| a, true)
-    });
     on!(on_rotate, |ui, st| act(&ui, st, |_| Some(TabAction::Rotate), true));
     on!(on_mode_set, |ui, st, m| {
         let m = match m.as_str() {
