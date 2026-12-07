@@ -7,6 +7,7 @@ pub mod recent;
 pub mod search_nav;
 pub mod settings;
 pub mod shortcuts;
+pub mod sidebar;
 pub mod tabs;
 pub mod worker;
 

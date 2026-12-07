@@ -1,0 +1,144 @@
+export struct ThumbItem { index: int, image: image, loaded: bool, active: bool }
+export struct OutlineRow { title: string, page: int /* -1 = no target */, depth: int, has-children: bool, expanded: bool }
+
+import { ListView, Palette } from "std-widgets.slint";
+
+// Thumbnails (virtual list, fixed row height so Rust can tell which rows are visible) above the outline.
+export component Sidebar inherits Rectangle {
+    in property <[ThumbItem]> thumbs;
+    in property <[OutlineRow]> outline;
+    // Scrolled into view when it changes.
+    in property <int> active-page;
+    out property <length> thumb-row-height: 200px;
+    out property <length> thumbs-scroll-y: -thumbs-lv.content-y;
+    out property <length> thumbs-view-height: thumbs-lv.visible-height;
+    callback navigate(int /* page index */);
+    callback toggle-outline(int /* row */);
+    callback thumbs-viewport-changed();
+
+    background: Palette.alternate-background;
+    VerticalLayout {
+        thumbs-lv := ListView {
+            vertical-stretch: 2;
+            changed content-y => { root.thumbs-viewport-changed(); }
+            changed visible-height => { root.thumbs-viewport-changed(); }
+            for t in root.thumbs: FocusScope {
+                height: root.thumb-row-height;
+                accessible-role: list-item;
+                accessible-label: @tr("Page {}", t.index + 1);
+                accessible-item-selected: t.active;
+                accessible-action-default => { root.navigate(t.index); }
+                key-pressed(e) => {
+                    if e.text == Key.Return {
+                        root.navigate(t.index);
+                        return accept;
+                    }
+                    reject
+                }
+                TouchArea {
+                    clicked => {
+                        parent.focus();
+                        root.navigate(t.index);
+                    }
+                }
+                Rectangle {
+                    y: 6px;
+                    width: 120px;
+                    height: 170px;
+                    background: white;
+                    border-width: t.active ? 3px : 1px;
+                    border-color: t.active ? Palette.accent-background : Palette.border;
+                    Image {
+                        x: 3px;
+                        y: 3px;
+                        width: parent.width - 6px;
+                        height: parent.height - 6px;
+                        source: t.image;
+                        image-fit: contain;
+                        visible: t.loaded;
+                    }
+                }
+                Text {
+                    y: 180px;
+                    horizontal-alignment: center;
+                    text: t.index + 1;
+                    color: Palette.foreground;
+                    font-weight: parent.has-focus ? 700 : 400;
+                }
+            }
+        }
+        if root.outline.length > 0: VerticalLayout {
+            vertical-stretch: 1;
+            Text {
+                text: @tr("Outline");
+                font-weight: 700;
+            }
+            ListView {
+                for r[i] in root.outline: row := FocusScope {
+                    height: 26px;
+                    accessible-role: list-item;
+                    accessible-label: r.title;
+                    accessible-expandable: r.has-children;
+                    accessible-expanded: r.expanded;
+                    accessible-action-default => {
+                        if r.page >= 0 {
+                            root.navigate(r.page);
+                        }
+                    }
+                    accessible-action-expand => { root.toggle-outline(i); }
+                    key-pressed(e) => {
+                        if e.text == Key.Return && r.page >= 0 {
+                            root.navigate(r.page);
+                            return accept;
+                        }
+                        if (e.text == Key.RightArrow && r.has-children && !r.expanded)
+                                || (e.text == Key.LeftArrow && r.expanded) {
+                            root.toggle-outline(i);
+                            return accept;
+                        }
+                        reject
+                    }
+                    Rectangle {
+                        background: row.has-focus ? Palette.selection-background : transparent;
+                    }
+                    HorizontalLayout {
+                        padding-left: 4px + r.depth * 12px;
+                        padding-right: 4px;
+                        Text {
+                            width: 16px;
+                            vertical-alignment: center;
+                            text: r.has-children ? (r.expanded ? "▾" : "▸") : "";
+                            color: Palette.foreground;
+                            TouchArea {
+                                clicked => { root.toggle-outline(i); }
+                            }
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: r.title;
+                            overflow: elide;
+                            color: row.has-focus ? Palette.selection-foreground : Palette.foreground;
+                            TouchArea {
+                                clicked => {
+                                    row.focus();
+                                    if r.page >= 0 {
+                                        root.navigate(r.page);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    changed active-page => {
+        let top = root.active-page * root.thumb-row-height;
+        if top < -thumbs-lv.content-y {
+            thumbs-lv.content-y = -top;
+        } else if top + root.thumb-row-height > -thumbs-lv.content-y + thumbs-lv.visible-height {
+            thumbs-lv.content-y = -(top + root.thumb-row-height - thumbs-lv.visible-height);
+        }
+    }
+}

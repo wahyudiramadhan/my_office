@@ -1,7 +1,8 @@
 import { Palette } from "std-widgets.slint";
 import { DocumentView, PageItem, StatusBar, Toolbar } from "viewer.slint";
+import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
 
-export { PageItem }
+export { OutlineRow, PageItem, ThumbItem }
 
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
@@ -20,7 +21,17 @@ export component MainWindow inherits Window {
     in property <int> page-count <=> status.page-count;
     in property <int> zoom-percent <=> status.zoom-percent;
 
+    in property <[ThumbItem]> thumbs <=> sidebar.thumbs;
+    in property <[OutlineRow]> outline <=> sidebar.outline;
+    in property <int> active-page <=> sidebar.active-page;
+    out property <length> thumb-row-height <=> sidebar.thumb-row-height;
+    out property <length> thumbs-scroll-y <=> sidebar.thumbs-scroll-y;
+    out property <length> thumbs-view-height <=> sidebar.thumbs-view-height;
+
     callback viewport-changed <=> view.viewport-changed;
+    callback navigate <=> sidebar.navigate;
+    callback toggle-outline <=> sidebar.toggle-outline;
+    callback thumbs-viewport-changed <=> sidebar.thumbs-viewport-changed;
     callback zoom-in <=> toolbar.zoom-in;
     callback zoom-out <=> toolbar.zoom-out;
     callback zoom-set <=> toolbar.zoom-set;
@@ -46,8 +57,12 @@ export component MainWindow inherits Window {
         }
         VerticalLayout {
             toolbar := Toolbar { }
-            view := DocumentView {
+            HorizontalLayout {
                 vertical-stretch: 1;
+                sidebar := Sidebar {
+                    width: 152px;
+                }
+                view := DocumentView { }
             }
             status := StatusBar {
                 goto-page(n) => {
