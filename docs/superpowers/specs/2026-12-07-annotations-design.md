@@ -72,3 +72,12 @@ Diukur di `crates/pdf-core/tests/annot_spike.rs` (hello-3p.pdf halaman 0, pdfium
 - FreeText ikut tertangani oleh `ensure_ap` (AP berisi bingkai + teks Helvetica 12), jadi **fallback Stamp tidak diperlukan**; Task 2 memakai `create_free_text_annotation` langsung.
 - Urutan titik attachment Highlight/Underline/StrikeOut harus zigzag (kiri-atas, kanan-atas, kiri-bawah, kanan-bawah) lewat `PdfQuadPoints::new`; `PdfQuadPoints::from_rect` (berlawanan arah jarum jam) menghasilkan AP yang degenerat (hampir tidak terlihat).
 - Membuka ulang dan merender (FPDF_ANNOT) selalu menggambar anotasi, bahkan tanpa AP, karena PDFium membuatnya saat render; masalahnya hanya viewer lain (Acrobat, browser) yang butuh `/AP` tertulis di file.
+
+## Hasil uji terima (Task 6)
+
+Diuji di build web (`trunk serve --release`), tema gelap dan terang, dengan `hello-3p.pdf` dan `rotated-90.pdf`.
+
+- Semua butir Review Focus lolos: dua kali Save → dua unduhan (8274 lalu 10028 byte), Recent tetap satu `hello-3p.pdf` berukuran 10028 dan membukanya menampilkan kesembilan anotasi; tutup tab dirty → dialog "Save changes?", `beforeunload` dicegah; Square, Highlight, dan catatan di halaman `/Rotate 90` muncul tepat di tempat drag/klik dan sama setelah Save + buka ulang; drag Highlight di area kosong → toast "No text there", tidak ada anotasi dan undo tidak berubah; hapus + undo memulihkan catatan (isi, penulis, waktu, warna) dan panel.
+- File hasil Save: setiap anotasi (Text, Highlight, Underline, StrikeOut, Ink, Square, FreeText, Stamp) punya `/AP /N`. Membuka file itu di viewer PDF Chrome/Safari/Acrobat **belum diverifikasi** (panel browser tidak bisa memuat blob URL; Safari/Acrobat tidak tersedia).
+- Diperbaiki: handler `changed palette-open` (tertunda) memanggil `refocus()` setelah perintah palette sudah memindahkan fokus, sehingga "Search text" kehilangan fokus; di web handler itu bisa berjalan bersarang di dalam input helper Slint (winit memproses blur canvas secara sinkron) dan memicu panic `RefCell already mutably borrowed`. Sekarang handler hanya me-refocus untuk tutup lewat klik di luar.
+- Catatan untuk nanti: waktu di panel Comments tampil dalam UTC (tanggal disimpan `Z`), sedangkan Recent memakai waktu lokal; Highlight yang ujung drag-nya lebih dari 12 pt dari huruf terakhir ditolak ("No text there"); `ensure_ap` meninggalkan beberapa XObject AP yatim di file (tidak dirujuk, hanya menambah ukuran).
