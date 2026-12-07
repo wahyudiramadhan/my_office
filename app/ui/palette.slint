@@ -1,0 +1,120 @@
+import { Palette, LineEdit, ScrollView } from "std-widgets.slint";
+import { CommandItem } from "commands.slint";
+
+// Body of the ⌘K pop-up: query box plus up to 12 visible rows (scrolls beyond that).
+export component CommandPaletteBody inherits Rectangle {
+    in property <[CommandItem]> items;
+    in-out property <int> sel;
+    callback query-changed(string);
+    callback run(string /* command id */);
+    callback dismiss();
+
+    in property <int> open-tick;
+    changed open-tick => { root.reset(); }
+    function reset() {
+        edit.text = "";
+        root.sel = 0;
+        list.content-y = 0;
+        edit.focus();
+    }
+    function move(d: int) {
+        if root.items.length > 0 {
+            root.sel = Math.clamp(root.sel + d, 0, root.items.length - 1);
+            // keep the highlighted row inside the 12-row window
+            if root.sel * 36px < -list.content-y {
+                list.content-y = -root.sel * 36px;
+            } else if (root.sel + 1) * 36px > -list.content-y + list.height {
+                list.content-y = -((root.sel + 1) * 36px - list.height);
+            }
+        }
+    }
+
+    height: 52px + Math.min(root.items.length, 12) * 36px + 8px;
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.foreground.with-alpha(0.2);
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.DownArrow {
+                root.move(1);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.move(-1);
+                return accept;
+            }
+            if e.text == Key.Return {
+                if root.sel < root.items.length {
+                    root.run(root.items[root.sel].id);
+                }
+                return accept;
+            }
+            if e.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+        edit := LineEdit {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: 36px;
+            placeholder-text: @tr("Find tools and commands");
+            edited(t) => {
+                root.sel = 0;
+                list.content-y = 0;
+                root.query-changed(t);
+            }
+        }
+        list := ScrollView {
+            x: 4px;
+            y: 52px;
+            width: parent.width - 8px;
+            height: Math.min(root.items.length, 12) * 36px;
+            content-height: root.items.length * 36px;
+            for it[i] in root.items: Rectangle {
+                y: i * 36px;
+                height: 36px;
+                border-radius: 6px;
+                background: i == root.sel ? Palette.foreground.with-alpha(0.12)
+                    : ta.has-hover ? Palette.foreground.with-alpha(0.06) : transparent;
+                accessible-role: button;
+                accessible-label: it.title;
+                Rectangle {
+                    opacity: it.enabled ? 1 : 0.45;
+                    Image {
+                        x: 8px;
+                        y: (parent.height - self.height) / 2;
+                        width: 18px;
+                        height: 18px;
+                        source: it.icon;
+                        colorize: it.tint;
+                    }
+                    Text {
+                        x: 38px;
+                        width: parent.width - 38px - 160px;
+                        text: it.title;
+                        overflow: elide;
+                        font-size: 13px;
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: parent.width - 148px;
+                        width: 140px;
+                        text: it.category;
+                        overflow: elide;
+                        font-size: 12px;
+                        color: Palette.foreground.with-alpha(0.6);
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                ta := TouchArea { clicked => { root.run(it.id); } }
+            }
+        }
+    }
+}

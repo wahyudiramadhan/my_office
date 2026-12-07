@@ -10,6 +10,7 @@ import { TabRow, TopBar } from "topbar.slint";
 import { ModeBar } from "modebar.slint";
 import { ToolsPanel } from "toolspanel.slint";
 import { ToolStrip } from "toolstrip.slint";
+import { CommandPaletteBody } from "palette.slint";
 
 export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -85,6 +86,14 @@ export component MainWindow inherits Window {
     callback recent-query-changed(string);
     callback go-home();
     callback run-command(string /* command id */);
+    in property <[CommandItem]> palette-items;
+    property <int> palette-tick;
+    callback palette-query-changed(string);
+    // Rust fills palette-items for the empty query before calling this
+    public function open-palette() {
+        palette.show();
+        root.palette-tick += 1;
+    }
     in-out property <string> mode <=> modebar.mode;
     callback mode-changed(string);
     in property <[CommandItem]> tools;
@@ -242,6 +251,28 @@ export component MainWindow inherits Window {
         activate-tab(id) => { root.activate-tab(id); }
         close-tab(id) => { root.close-tab(id); }
         run-command(id) => { root.run-command(id); }
+    }
+
+    palette := PopupWindow {
+        width: min(640px, root.width - 32px);
+        x: (root.width - self.width) / 2;
+        y: topbar.height + 48px;
+        close-policy: close-on-click-outside;
+        palette-body := CommandPaletteBody {
+            width: parent.width;
+            items: root.palette-items;
+            open-tick: root.palette-tick;
+            query-changed(q) => { root.palette-query-changed(q); }
+            run(id) => {
+                palette.close();
+                keys.focus();
+                root.run-command(id);
+            }
+            dismiss => {
+                palette.close();
+                keys.focus();
+            }
+        }
     }
 
     toast := Toast {

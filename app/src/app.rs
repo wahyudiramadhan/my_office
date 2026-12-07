@@ -381,6 +381,11 @@ fn set_tools(ui: &MainWindow, mode: &str) {
     ui.set_tools(ModelRc::new(VecModel::from(items)));
 }
 
+fn set_palette(ui: &MainWindow, query: &str) {
+    let items: Vec<_> = crate::commands::filter(query).into_iter().map(crate::icons::command_item).collect();
+    ui.set_palette_items(ModelRc::new(VecModel::from(items)));
+}
+
 /// Text of the Info popup: file name, page count and the size of page 1.
 fn info_text(d: &DocInfo) -> String {
     let name = d.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -922,6 +927,10 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
                 _ => toast("Document properties"),
             }
         }
+        Palette if !ui.get_show_home() => {
+            set_palette(ui, "");
+            ui.invoke_open_palette();
+        }
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
     }
 }
@@ -1034,6 +1043,14 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     // closing the last tab shows Home (in switch_tab); closing one from Home stays on Home
     on!(on_close_tab, |ui, st, id| switch_tab(&ui, st, TabAction::Close(DocId(id as u64))));
+    ui.on_palette_query_changed({
+        let weak = ui.as_weak();
+        move |q| {
+            if let Some(ui) = weak.upgrade() {
+                set_palette(&ui, &q);
+            }
+        }
+    });
     on!(on_run_command, |ui, st, id| run_command(&ui, st, &id));
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         let sc = resolve(&key, ctrl, shift);
@@ -1057,6 +1074,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::PageFirst) => "page.first",
             Some(Shortcut::PageLast) => "page.last",
             Some(Shortcut::Find) => "search.text",
+            Some(Shortcut::Palette) => "app.palette",
             Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
             Some(Shortcut::CloseTab) => "tab.close",
             Some(Shortcut::NextTab) => "tab.next",
