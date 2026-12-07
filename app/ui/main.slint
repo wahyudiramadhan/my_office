@@ -21,6 +21,9 @@ export component MainWindow inherits Window {
     title: app-title;
     min-width: 800px;
     min-height: 600px;
+    // wide enough at launch for the Tools and Pages panels together (narrow windows keep only one)
+    preferred-width: 1280px;
+    preferred-height: 800px;
 
     in property <[PageItem]> pages <=> view.pages;
     in property <length> content-width <=> view.content-width;

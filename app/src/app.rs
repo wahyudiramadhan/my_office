@@ -724,7 +724,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 ui.set_scroll_y(0.0);
                 ui.set_show_home(false);
                 ui.set_left_open(true);
-                ui.set_right_panel("".into());
+                ui.set_right_panel("pages".into());
                 refresh_recent(ui, &s);
             }
             // shortcut: errors go to stderr until Task 11 adds dialogs/toasts via open_flow
