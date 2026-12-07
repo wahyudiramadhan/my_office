@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+pdf-core = { path = "../crates/pdf-core" }
 slint = { version = "1", features = ["backend-winit", "renderer-skia", "unstable-winit-030"] }
 
 [build-dependencies]
