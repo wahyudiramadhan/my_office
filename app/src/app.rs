@@ -1,5 +1,5 @@
 use crate::{
-    annot_tool::{annot_at, drag_rect, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
+    annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -34,6 +34,9 @@ const THUMB_W: f32 = 120.0;
 
 /// (gen, doc, rotation, zoom, content w, content h, visible pages) as f32 bits.
 type HlSig = (u64, DocId, Rotation, u32, u32, u32, Vec<u16>);
+
+/// An annotation of an open document: (doc, page, /Annots index).
+type AnnotRef = (DocId, u16, u32);
 
 pub struct AppState {
     pub worker: Option<Worker>,
@@ -97,6 +100,8 @@ pub struct AppState {
     annot_pending: Option<(DocId, u16, Pending)>,
     /// Annotation picked in the Comments panel or with Select: (doc, page, /Annots index).
     annot_sel: Option<(DocId, u16, u32)>,
+    /// Select pressed on an annotation over text: selected on release unless the pointer dragged (from this px).
+    annot_click: Option<(AnnotRef, (f32, f32))>,
     /// Bumped when search hits or the selection change; part of `hl_sig`.
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
@@ -180,6 +185,7 @@ impl AppState {
             stroke: None,
             annot_pending: None,
             annot_sel: None,
+            annot_click: None,
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
@@ -408,12 +414,14 @@ fn clear_search(st: &mut AppState) {
     st.hl_gen += 1;
 }
 
-/// Drops the text layers, annotations, search and selection of a closed document.
-pub fn forget_doc(st: &mut AppState, id: DocId) {
+/// Drops the text layers, annotations, search and selection of a document that was edited or `closed`.
+/// Until the worker lists the annotations again (`Response::Annots`), `annots` has no entry for it.
+pub fn forget_doc(st: &mut AppState, id: DocId, closed: bool) {
     st.text.retain(|k, _| k.0 != id);
     st.annots.remove(&id);
-    if st.annot_pending.as_ref().is_some_and(|p| p.0 == id) {
-        st.annot_pending = None; // the editor outlived its document: its OK adds nothing
+    // a closed document's editor adds nothing on OK; after an edit only an index-based one is stale
+    if st.annot_pending.as_ref().is_some_and(|p| p.0 == id && (closed || !p.2.survives_edit())) {
+        st.annot_pending = None;
     }
     if st.search_doc == Some(id) {
         clear_search(st);
@@ -434,7 +442,7 @@ fn set_annot_rows(ui: &MainWindow, st: &AppState) {
     let doc = st.tabs.active_tab().map(|t| t.doc.id);
     let annots = doc.and_then(|d| st.annots.get(&d)).map_or(&[][..], |v| v.as_slice());
     let sel = st.annot_sel.filter(|s| Some(s.0) == doc).map(|s| (s.1, s.2));
-    let items: Vec<AnnotRow> = rows(annots, sel)
+    let items: Vec<AnnotRow> = rows(annots, sel, home::local_offset_s())
         .into_iter()
         .map(|r| {
             let (icon, title) = match r.kind {
@@ -555,7 +563,7 @@ fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
             s.outlines.remove(&id);
             s.dirty.remove(&id);
             s.pending_edit.remove(&id);
-            forget_doc(&mut s, id);
+            forget_doc(&mut s, id, true);
         }
         // a tab left in Read mode comes back to its own mode once Read is off
         if s.tabs.active != before {
@@ -1029,7 +1037,8 @@ fn doc_edited(ui: &MainWindow, s: &mut AppState, info: DocInfo) {
         ui.set_search_query("".into());
         ui.set_search_open(false);
     }
-    forget_doc(s, id);
+    forget_doc(s, id, false);
+    set_annot_rows(ui, s);
     update_search_status(ui, s);
     s.hl_gen += 1;
     if s.thumbs_for.is_some_and(|(d, _)| d == id) {
@@ -1289,7 +1298,10 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
         Save => save_doc(st, id, false, false),
         // web: no save dialog; the name is asked in the page and comes back through `prompt-done`
         #[cfg(target_arch = "wasm32")]
-        SaveAs => ui.invoke_open_prompt("save-as".into(), "Save as".into(), tab_file_name(&st.borrow(), id).into()),
+        SaveAs => {
+            let name = tab_file_name(&st.borrow(), id);
+            ui.invoke_open_prompt(format!("save-as:{}", id.0).into(), "Save as".into(), name.into());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         SaveAs => save_doc(st, id, true, false),
         Undo => {
@@ -1345,6 +1357,11 @@ fn search_query_changed(ui: &MainWindow, st: &Rc<RefCell<AppState>>, q: String) 
             w.send(Request::Search(d, q.clone()));
         }
     });
+}
+
+/// Whether the worker's current list of `doc` has (page, index); false while it is being listed again after an edit.
+fn listed(s: &AppState, doc: DocId, page: u16, index: u32) -> bool {
+    s.annots.get(&doc).is_some_and(|v| v.iter().any(|a| a.page == page && a.index == index))
 }
 
 /// Sends a new annotation by the Settings author, or says "Please wait…" while an edit is on its way.
@@ -1548,7 +1565,7 @@ pub fn set_recent_web(ui: &MainWindow, json: String) {
 
 /// Web: the file picked for a pending Insert (index.html's `<input id="insert">`). Dropped if its tab closed.
 #[cfg(target_arch = "wasm32")]
-pub fn insert_bytes(_name: String, bytes: Vec<u8>) {
+pub fn insert_bytes(ui: &MainWindow, bytes: Vec<u8>) {
     let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
     let Some((id, at)) = st.borrow_mut().pending_insert.take() else { return };
     if !st.borrow().tabs.tabs.iter().any(|t| t.doc.id == id) {
@@ -1556,7 +1573,7 @@ pub fn insert_bytes(_name: String, bytes: Vec<u8>) {
     }
     let edit = Request::Edit(id, pdf_core::EditOp::InsertFromBytes { at, bytes, password: None });
     if !send_edit(&st, edit) {
-        eprintln!("insert: an edit of that document is still running");
+        ui.invoke_show_toast("Please wait…".into());
     }
 }
 
@@ -1760,14 +1777,16 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             return annot_down(&ui, st, &tool, page, x, y);
         }
         if tool == "select" {
-            let hit = {
+            // Read mode views only: annotations are not picked there
+            let (hit, over_text) = {
                 let s = st.borrow();
-                page_point(&s, page, x, y).and_then(|(d, i, p)| {
+                let hit = page_point(&s, page, x, y).filter(|_| ui.get_mode() != "read").and_then(|(d, i, p)| {
                     let a = s.annots.get(&d)?;
                     annot_at(a, i, p).map(|k| (d, i, a[k].index))
-                })
+                });
+                (hit, run_under(&s, page, x, y).is_some())
             };
-            if hit.is_some() {
+            if hit.is_some() && !over_text {
                 {
                     let mut s = st.borrow_mut();
                     s.selection = None; // an annotation, not text, is selected
@@ -1775,6 +1794,8 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
                 }
                 return select_annot(&ui, st, hit);
             }
+            // over text the press may start a text selection: the annotation is picked on release if it was a click
+            st.borrow_mut().annot_click = hit.map(|h| (h, (x, y)));
             select_annot(&ui, st, None);
         }
         {
@@ -1798,6 +1819,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             if s.stroke.is_some() {
                 stroke_move(&ui, s, page, x, y);
             }
+            if s.annot_click.is_some_and(|(_, at)| is_drag(at, (x, y))) {
+                s.annot_click = None; // a text drag, not a click on the annotation
+            }
             let hit = run_under(s, page, x, y);
             ui.set_over_text(hit.is_some());
             // the page where the drag started grabs the pointer, so `page` stays that page
@@ -1811,19 +1835,33 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         refresh(&ui, st);
     });
     on!(on_pointer_up, |ui, st| {
-        let stroke = {
+        let (stroke, click) = {
             let mut s = st.borrow_mut();
             s.dragging = false;
-            s.stroke.take()
+            let click = s.annot_click.take();
+            if click.is_some() {
+                s.selection = None; // the click picked the annotation, not the text under it
+                s.hl_gen += 1;
+            }
+            (s.stroke.take(), click)
         };
         ui.set_preview_path("".into());
         if let Some(k) = stroke {
             annot_up(&ui, st, k);
         }
+        if let Some((hit, _)) = click {
+            select_annot(&ui, st, Some(hit));
+        }
     });
     on!(on_annot_editor_done, |ui, st, ok, text| {
         let pending = st.borrow_mut().annot_pending.take();
         let (true, Some((doc, page, what))) = (ok && !text.trim().is_empty(), pending) else { return };
+        // an edit of this document is on its way: keep the text, reopen the editor and let OK be pressed again
+        if st.borrow().pending_edit.contains(&doc) {
+            st.borrow_mut().annot_pending = Some((doc, page, what));
+            ui.invoke_show_toast("Please wait…".into());
+            return ui.invoke_reopen_annot_editor(text);
+        }
         let text = text.to_string();
         let annot = match what {
             Pending::Note(at) => NewAnnot::Note { at, text, color: COLORS[0] },
@@ -1838,22 +1876,26 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         select_annot(&ui, st, Some((doc, page as u16, index as u32)));
     });
     on!(on_annot_delete, |ui, st, page, index| {
-        let Some(doc) = st.borrow().tabs.active else { return };
-        edit_annot(&ui, st, doc, EditOp::DeleteAnnot { page: page as u16, index: index as u32 });
+        let (page, index) = (page as u16, index as u32);
+        let Some(doc) = st.borrow().tabs.active.filter(|d| listed(&st.borrow(), *d, page, index)) else { return };
+        edit_annot(&ui, st, doc, EditOp::DeleteAnnot { page, index });
     });
     on!(on_annot_edit, |ui, st, page, index| {
         let (page, index) = (page as u16, index as u32);
         goto_page(&ui, st, page as i64);
-        let s = &mut *st.borrow_mut();
-        let Some(t) = s.tabs.active_tab() else { return };
-        let (doc, rot, size) = (t.doc.id, t.rotation, t.doc.pages.get(page as usize).copied());
-        let sc = PX_PER_PT * zoom_of(t, s.vw, s.vh);
-        let found = s.annots.get(&doc).and_then(|v| v.iter().find(|a| a.page == page && a.index == index));
-        let (Some(a), Some(size)) = (found, size) else { return };
-        let r = rotate_rect(a.rect, size, rot);
-        let (o, text) = (page_origin(s, page), a.contents.clone());
-        s.annot_pending = Some((doc, page, Pending::Edit(index)));
-        ui.invoke_open_annot_editor(o.0 + r.x * sc, o.1 + (r.y + r.h) * sc, text.into());
+        let (x, y, text) = {
+            let s = &mut *st.borrow_mut();
+            let Some(t) = s.tabs.active_tab() else { return };
+            let (doc, rot, size) = (t.doc.id, t.rotation, t.doc.pages.get(page as usize).copied());
+            let sc = PX_PER_PT * zoom_of(t, s.vw, s.vh);
+            let found = s.annots.get(&doc).and_then(|v| v.iter().find(|a| a.page == page && a.index == index));
+            let (Some(a), Some(size)) = (found, size) else { return };
+            let r = rotate_rect(a.rect, size, rot);
+            let (o, text) = (page_origin(s, page), a.contents.clone());
+            s.annot_pending = Some((doc, page, Pending::Edit(index)));
+            (o.0 + r.x * sc, o.1 + (r.y + r.h) * sc, text)
+        };
+        ui.invoke_open_annot_editor(x, y, text.into());
     });
     on!(on_search_query_changed, |ui, st, q| search_query_changed(&ui, st, q.into()));
     on!(on_search_next, |ui, st| {
@@ -1920,9 +1962,14 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::Undo) => "edit.undo",
             Some(Shortcut::Redo) => "edit.redo",
             Some(Shortcut::Delete) => {
-                // without a selected annotation the key belongs to whoever else wants it
-                let Some((doc, page, index)) = st.borrow().annot_sel else { return false };
+                // without a selected annotation (or in Read mode) the key belongs to whoever else wants it
+                let sel = st.borrow().annot_sel.filter(|&(d, p, i)| ui.get_mode() != "read" && listed(&st.borrow(), d, p, i));
+                let Some((doc, page, index)) = sel else { return false };
                 edit_annot(&ui, st, doc, EditOp::DeleteAnnot { page, index });
+                return true;
+            }
+            None if key == "\u{1b}" && st.borrow().annot_sel.is_some() => {
+                select_annot(&ui, st, None);
                 return true;
             }
             _ => return false,
@@ -1992,12 +2039,19 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             let author = text.trim().to_string();
             return update_settings(|s| s.author = author);
         }
+        // web Save As: "save-as:<DocId>", the tab it was asked for (dropped if that tab closed meanwhile)
         #[cfg(target_arch = "wasm32")]
-        if let ("save-as", Some(id), Some(name)) = (kind.as_str(), st.borrow().tabs.active, crate::save::pdf_file_name(&text)) {
-            send(st, Request::Save { id, path: name.into(), then_close: false });
+        if let Some(id) = kind.strip_prefix("save-as:").and_then(|n| n.parse().ok()).map(DocId) {
+            if !st.borrow().tabs.tabs.iter().any(|t| t.doc.id == id) {
+                return;
+            }
+            match crate::save::pdf_file_name(&text) {
+                Some(name) => send(st, Request::Save { id, path: name.into(), then_close: false }),
+                None => _ui.invoke_show_toast("Enter a file name".into()),
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = st;
+        let _ = (st, _ui);
     });
     on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));

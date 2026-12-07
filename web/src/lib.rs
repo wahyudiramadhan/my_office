@@ -49,8 +49,20 @@ pub fn open_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
 
 /// Called by index.html with the file picked for Insert pages.
 #[wasm_bindgen]
-pub fn insert_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
-    slint::invoke_from_event_loop(move || my_office::app::insert_bytes(name, bytes)).map_err(js_err)
+pub fn insert_pdf(_name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(move || {
+        ui(|w| my_office::app::insert_bytes(w, bytes));
+    })
+    .map_err(js_err)
+}
+
+/// Called by index.html when a saved file could not be stored in the recent list (IndexedDB).
+#[wasm_bindgen]
+pub fn recent_save_failed() -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(|| {
+        ui(|w| w.invoke_show_toast("Saved, but Recent wasn't updated".into()));
+    })
+    .map_err(js_err)
 }
 
 /// Called by index.html's `myOfficeRecent.publish()` with the recent list as JSON.

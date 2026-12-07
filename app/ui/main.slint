@@ -503,6 +503,11 @@ export component MainWindow inherits Window {
         root.editor-text = text;
         editor.show();
     }
+    // the same place again, keeping the typed text (OK came while an edit was on its way)
+    public function reopen-annot-editor(text: string) {
+        root.editor-text = text;
+        editor.show();
+    }
     editor := PopupWindow {
         width: 280px;
         height: editor-body.preferred-height;

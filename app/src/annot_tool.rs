@@ -29,6 +29,22 @@ pub enum Pending {
     Edit(u32),
 }
 
+impl Pending {
+    /// Whether it still holds after an edit of its document: notes and text boxes sit at page points,
+    /// but an edit can move /Annots indices.
+    pub fn survives_edit(&self) -> bool {
+        !matches!(self, Pending::Edit(_))
+    }
+}
+
+/// A press that moved less than this (px) before release is a click, not a drag.
+pub const CLICK_SLOP: f32 = 4.0;
+
+/// Whether the pointer moved from `a` to `b` far enough to be a drag.
+pub fn is_drag(a: (f32, f32), b: (f32, f32)) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) > CLICK_SLOP
+}
+
 /// A row of the Comments panel: a "Page N" header, or one annotation.
 pub struct Row {
     pub header: bool,
@@ -42,8 +58,9 @@ pub struct Row {
     pub editable: bool,
 }
 
-/// Comments panel rows: the annotations by page, each page led by a header; `selected` is (page, index).
-pub fn rows(annots: &[AnnotInfo], selected: Option<(u16, u32)>) -> Vec<Row> {
+/// Comments panel rows: the annotations by page, each page led by a header; `selected` is (page, index);
+/// times in the zone `tz_offset_s` east of UTC.
+pub fn rows(annots: &[AnnotInfo], selected: Option<(u16, u32)>, tz_offset_s: i32) -> Vec<Row> {
     let mut sorted: Vec<&AnnotInfo> = annots.iter().collect();
     sorted.sort_by_key(|a| a.page); // stable: /Annots order within a page
     let mut out = Vec::new();
@@ -68,7 +85,7 @@ pub fn rows(annots: &[AnnotInfo], selected: Option<(u16, u32)>) -> Vec<Row> {
             kind: a.kind,
             text: a.contents.clone(),
             author: a.author.clone(),
-            when: pdf_date_label(&a.date),
+            when: pdf_date_label(&a.date, tz_offset_s),
             selected: selected == Some((a.page, a.index)),
             editable: matches!(a.kind, AnnotKind::Note | AnnotKind::FreeText),
         });
@@ -113,14 +130,33 @@ pub fn annot_at(annots: &[AnnotInfo], page: u16, p: (f32, f32)) -> Option<usize>
     })
 }
 
-/// `"D:20261207140300+07'00'"` → `"2026-12-07 14:03"`; anything else → `""`.
-pub fn pdf_date_label(raw: &str) -> String {
-    let d = raw.strip_prefix("D:").unwrap_or(raw).as_bytes();
-    if d.len() < 12 || !d[..12].iter().all(u8::is_ascii_digit) {
-        return String::new();
-    }
-    let f = |a: usize, b: usize| std::str::from_utf8(&d[a..b]).unwrap_or_default();
-    format!("{}-{}-{} {}:{}", f(0, 4), f(4, 6), f(6, 8), f(8, 10), f(10, 12))
+/// `"D:20261207140300+07'00'"` → `"2026-12-07 14:03"` in the zone `tz_offset_s` east of UTC; anything else → `""`.
+/// Without an offset (`Z`, `+hh'mm'`, `-hh'mm'`) the zone is unknown and the time is shown as written.
+pub fn pdf_date_label(raw: &str, tz_offset_s: i32) -> String {
+    use chrono::{Duration, NaiveDate};
+    let d = raw.strip_prefix("D:").unwrap_or(raw);
+    let n = d.bytes().take(14).take_while(u8::is_ascii_digit).count();
+    let num = |a: usize, b: usize| d.get(a..b).and_then(|s| s.parse::<u32>().ok());
+    let sec = if n == 14 { num(12, 14) } else { Some(0) };
+    let t = (n >= 12)
+        .then(|| NaiveDate::from_ymd_opt(num(0, 4)? as i32, num(4, 6)?, num(6, 8)?)?.and_hms_opt(num(8, 10)?, num(10, 12)?, sec?))
+        .flatten();
+    let Some(t) = t else { return String::new() };
+    let rest = &d[n..];
+    let offset_s = match rest.as_bytes().first() {
+        Some(b'Z') => Some(0),
+        Some(&sign @ (b'+' | b'-')) => {
+            let hh = rest.get(1..3).and_then(|s| s.parse::<i64>().ok());
+            let mm = rest.get(4..6).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+            hh.map(|h| (h * 3600 + mm * 60) * if sign == b'-' { -1 } else { 1 })
+        }
+        _ => None,
+    };
+    let t = match offset_s {
+        Some(o) => t - Duration::seconds(o) + Duration::seconds(tz_offset_s as i64),
+        None => t,
+    };
+    t.format("%Y-%m-%d %H:%M").to_string()
 }
 
 #[cfg(test)]
@@ -139,7 +175,7 @@ mod tests {
             ..annot(page, 0.0, 0.0, 1.0, 1.0)
         };
         let a = [mk(0, 0, AnnotKind::Note, "a"), mk(0, 1, AnnotKind::Highlight, "b"), mk(2, 5, AnnotKind::Note, "c")];
-        let r = rows(&a, Some((2, 5)));
+        let r = rows(&a, Some((2, 5)), 0);
         let shape: Vec<_> = r.iter().map(|r| (r.header, r.page, r.text.as_str())).collect();
         assert_eq!(shape, [(true, 0, ""), (false, 0, "a"), (false, 0, "b"), (true, 2, ""), (false, 2, "c")]);
         assert_eq!(r.iter().filter(|r| r.selected).map(|r| (r.page, r.index)).collect::<Vec<_>>(), [(2, 5)]);
@@ -185,10 +221,32 @@ mod tests {
     }
 
     #[test]
-    fn pdf_date_label_formats() {
-        assert_eq!(pdf_date_label("D:20261207140300+07'00'"), "2026-12-07 14:03");
-        assert_eq!(pdf_date_label("D:2026"), "");
-        assert_eq!(pdf_date_label(""), "");
+    fn pdf_date_label_shows_local_time() {
+        const WIB: i32 = 7 * 3600;
+        assert_eq!(pdf_date_label("D:20261207140300+07'00'", WIB), "2026-12-07 14:03");
+        assert_eq!(pdf_date_label("D:20261207140300+07'00'", 0), "2026-12-07 07:03");
+        assert_eq!(pdf_date_label("D:20261207200000Z", WIB), "2026-12-08 03:00");
+        assert_eq!(pdf_date_label("D:20261207140300-05'30'", 0), "2026-12-07 19:33");
+        assert_eq!(pdf_date_label("D:20261207140300+02", 0), "2026-12-07 12:03"); // minutes optional
+        assert_eq!(pdf_date_label("D:202612071403", WIB), "2026-12-07 14:03"); // no seconds, no zone: as written
+        assert_eq!(pdf_date_label("20261207140300", WIB), "2026-12-07 14:03");
+        assert_eq!(pdf_date_label("D:20261307140300Z", 0), ""); // month 13
+        assert_eq!(pdf_date_label("D:2026", 0), "");
+        assert_eq!(pdf_date_label("", 0), "");
+    }
+
+    #[test]
+    fn only_edit_pending_is_dropped_by_an_edit() {
+        assert!(Pending::Note((1.0, 2.0)).survives_edit());
+        assert!(Pending::FreeText(RectPt { x: 0.0, y: 0.0, w: 9.0, h: 9.0 }).survives_edit());
+        assert!(!Pending::Edit(3).survives_edit());
+    }
+
+    #[test]
+    fn click_versus_drag() {
+        assert!(!is_drag((10.0, 10.0), (10.0, 10.0)));
+        assert!(!is_drag((10.0, 10.0), (12.0, 13.0)));
+        assert!(is_drag((10.0, 10.0), (10.0, 15.0)));
     }
 
     #[test]

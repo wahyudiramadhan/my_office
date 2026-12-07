@@ -26,7 +26,7 @@
     // Set from Rust (web::set_unsaved) while any tab has unsaved edits.
     window.myOfficeUnsaved = false;
     addEventListener("beforeunload", (e) => { if (window.myOfficeUnsaved) { e.preventDefault(); e.returnValue = ""; } });
-    // Recent files in IndexedDB (db "my-office", store "recent"). Failures only warn: opening still works.
+    // Recent files in IndexedDB (db "my-office", store "recent"). Failures warn (and a Save says so): opening still works.
     window.myOfficeRecent = (() => {
       const KEEP = 10;
       let dbp;
@@ -87,7 +87,10 @@
           const oldestFirst = await done(s.index("opened_at_ms").getAllKeys());
           oldestFirst.slice(0, -KEEP).forEach((k) => s.delete(k));
           await s.transaction.done;
-        } catch (e) { warn("save", e); }
+        } catch (e) {
+          warn("save", e);
+          if (replace) window.wasmBindings.recent_save_failed(); // a Save: the download went, Recent did not
+        }
         await publish();
       };
       const open = async (key) => {
