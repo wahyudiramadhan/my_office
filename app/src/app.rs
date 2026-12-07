@@ -94,6 +94,10 @@ pub struct AppState {
     hl_sig: Option<HlSig>,
     /// New was clicked and its blank PDF is still on the way.
     pending_blank: bool,
+    /// Documents with unsaved edits (as the worker last reported).
+    dirty: HashSet<DocId>,
+    /// The window close was requested: dirty tabs are being confirmed one by one.
+    exiting: bool,
     /// Web: the recent list as IndexedDB last published it.
     #[cfg(target_arch = "wasm32")]
     web_recent: Vec<home::Entry>,
@@ -161,6 +165,8 @@ impl AppState {
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
+            dirty: HashSet::new(),
+            exiting: false,
             #[cfg(target_arch = "wasm32")]
             web_recent: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -406,11 +412,13 @@ fn refresh_tabs(ui: &MainWindow, st: &AppState) {
         .iter()
         .map(|t| {
             let name = t.doc.path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = name.or_else(|| t.doc.title.clone()).unwrap_or_default();
+            let dirty = st.dirty.contains(&t.doc.id);
             TabRow {
                 id: t.doc.id.0 as i32,
-                name: name.or_else(|| t.doc.title.clone()).unwrap_or_default().into(),
+                name: if dirty { format!("• {name}") } else { name }.into(),
                 path: t.doc.path.display().to_string().into(),
-                dirty: false,
+                dirty,
             }
         })
         .collect();
@@ -457,6 +465,7 @@ fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
             }
             s.cache.drop_doc(id);
             s.outlines.remove(&id);
+            s.dirty.remove(&id);
             forget_doc(&mut s, id);
         }
         // a tab left in Read mode comes back to its own mode once Read is off
@@ -784,6 +793,69 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 }
                 return;
             }
+            Response::Edited(id, res, (dirty, ..)) => {
+                let info = match res {
+                    Ok(Some(info)) => info,
+                    Ok(None) => return, // nothing to undo/redo
+                    // only an inserted file can ask for a password: the open document's own is kept by the store
+                    Err(pdf_core::CoreError::PasswordRequired | pdf_core::CoreError::WrongPassword) => {
+                        ui.invoke_show_toast("Encrypted files can't be inserted yet".into());
+                        return;
+                    }
+                    Err(pdf_core::CoreError::InvalidEdit(m)) => {
+                        ui.invoke_show_toast(format!("Couldn't edit: {m}").into());
+                        return;
+                    }
+                    Err(e) => {
+                        ui.invoke_show_toast(format!("Couldn't edit: {e}").into());
+                        return;
+                    }
+                };
+                if !s.tabs.tabs.iter().any(|t| t.doc.id == id) {
+                    return; // closed meanwhile
+                }
+                set_dirty(&mut s, id, dirty);
+                doc_edited(ui, &mut s, info);
+                refresh_tabs(ui, &s);
+            }
+            Response::Saved(id, path, res, then_close, (dirty, ..)) => {
+                if let Err(e) = res {
+                    s.exiting = false;
+                    ui.invoke_show_toast(format!("Couldn't save: {e}").into());
+                    return;
+                }
+                let Some(t) = s.tabs.tabs.iter_mut().find(|t| t.doc.id == id) else { return };
+                t.doc.path = path.clone();
+                set_dirty(&mut s, id, dirty);
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(f) = crate::recent::recent_file() {
+                    if let Err(e) = crate::recent::push_recent(&f, &path, home::now_ms()) {
+                        eprintln!("cannot save the recent list: {e}");
+                    }
+                }
+                refresh_recent(ui, &s);
+                refresh_tabs(ui, &s);
+                ui.invoke_show_toast("Saved".into());
+                drop(s);
+                if then_close {
+                    close_now(ui, st, id);
+                }
+                return;
+            }
+            Response::Exported(res, had_password) => {
+                let msg = match res {
+                    Ok(n) => {
+                        let mut m = format!("Exported {n} {}", if n == 1 { "file" } else { "files" });
+                        if had_password {
+                            m += ". Exported files are not password-protected";
+                        }
+                        m
+                    }
+                    Err(e) => format!("Couldn't export: {e}"),
+                };
+                ui.invoke_show_toast(msg.into());
+                return;
+            }
             Response::Searched(id, q, res) => {
                 if s.debug_search.as_deref() == Some(q.as_str()) {
                     s.debug_search = None;
@@ -816,6 +888,216 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
         }
     }
     refresh(ui, st);
+}
+
+fn set_dirty(s: &mut AppState, id: DocId, dirty: bool) {
+    if dirty {
+        s.dirty.insert(id);
+    } else {
+        s.dirty.remove(&id);
+    }
+}
+
+/// The worker replaced `info.id`'s pages (edit, undo, redo; same id): forgets everything derived from the old pages.
+/// Renders of the old pages cannot arrive later: the worker answers in order, so they all came before `Edited`.
+fn doc_edited(ui: &MainWindow, s: &mut AppState, info: DocInfo) {
+    let id = info.id;
+    let same_count = s.tabs.tabs.iter().any(|t| t.doc.id == id && t.doc.page_count == info.page_count);
+    s.tabs.apply(TabAction::Replace(info));
+    s.cache.drop_doc(id);
+    s.requested.retain(|k| k.doc != id);
+    s.shown.retain(|_, (k, _)| k.doc != id);
+    s.outlines.remove(&id);
+    if let Some(w) = &s.worker {
+        w.send(Request::Outline(id));
+    }
+    if s.search_doc == Some(id) {
+        ui.set_search_query("".into());
+        ui.set_search_open(false);
+    }
+    forget_doc(s, id);
+    update_search_status(ui, s);
+    s.hl_gen += 1;
+    if s.thumbs_for.is_some_and(|(d, _)| d == id) {
+        s.thumbs_for = None;
+    }
+    if s.grid_for.is_some_and(|(d, _)| d == id) {
+        // same page count (rotate): rebuild the grid but keep the page selection; else refresh_grid clears it
+        s.grid_for = if same_count { Some((id, 0)) } else { None };
+    }
+}
+
+/// Closes `id` without asking, then goes on with a pending app exit.
+fn close_now(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
+    switch_tab(ui, st, TabAction::Close(id));
+    continue_exit(ui, st);
+}
+
+/// Closes a tab; a dirty one asks Save / Don't save / Cancel first (desktop).
+fn close_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if st.borrow().dirty.contains(&id) {
+        return confirm_close(ui, st, id);
+    }
+    switch_tab(ui, st, TabAction::Close(id));
+}
+
+/// During an app exit: asks about the next dirty tab, or quits when none is left.
+fn continue_exit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
+    let next = {
+        let s = st.borrow();
+        if !s.exiting {
+            return;
+        }
+        s.tabs.tabs.iter().map(|t| t.doc.id).find(|d| s.dirty.contains(d))
+    };
+    match next {
+        Some(id) => {
+            switch_tab(ui, st, TabAction::Activate(id));
+            ui.set_show_home(false);
+            close_tab(ui, st, id);
+        }
+        None => {
+            st.borrow_mut().exiting = false;
+            let _ = slint::quit_event_loop();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn confirm_close(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
+    use rfd::{MessageButtons, MessageDialogResult as R, MessageLevel};
+    let name = st.borrow().tabs.tabs.iter().find(|t| t.doc.id == id).map_or(String::new(), |t| {
+        t.doc.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())
+    });
+    let dialog = rfd::AsyncMessageDialog::new()
+        .set_level(MessageLevel::Warning)
+        .set_title("Save changes?")
+        .set_description(format!("Do you want to save the changes you made to \"{name}\"?"))
+        .set_buttons(MessageButtons::YesNoCancelCustom("Save".into(), "Don't save".into(), "Cancel".into()));
+    let (weak, st_weak) = (ui.as_weak(), Rc::downgrade(st));
+    let spawned = slint::spawn_local(async move {
+        let res = dialog.show().await;
+        let (Some(ui), Some(st)) = (weak.upgrade(), st_weak.upgrade()) else { return };
+        match res {
+            R::Yes => save_doc(&st, id, false, true),
+            R::Custom(b) if b == "Save" => save_doc(&st, id, false, true),
+            R::No => close_now(&ui, &st, id),
+            R::Custom(b) if b == "Don't save" => close_now(&ui, &st, id),
+            _ => st.borrow_mut().exiting = false,
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("cannot show the save dialog: {e}");
+        st.borrow_mut().exiting = false;
+    }
+}
+
+/// Saves `id` to its own file, or asks where (Save As, or a document without a file on disk).
+#[cfg(not(target_arch = "wasm32"))]
+fn save_doc(st: &Rc<RefCell<AppState>>, id: DocId, save_as: bool, then_close: bool) {
+    let Some(path) = st.borrow().tabs.tabs.iter().find(|t| t.doc.id == id).map(|t| t.doc.path.clone()) else { return };
+    if !save_as && path.is_absolute() {
+        return send(st, Request::Save { id, path, then_close });
+    }
+    let mut dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]);
+    if let Some(n) = path.file_name() {
+        dialog = dialog.set_file_name(n.to_string_lossy());
+    }
+    if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
+        dialog = dialog.set_directory(d);
+    }
+    let weak = Rc::downgrade(st);
+    let spawned = slint::spawn_local(async move {
+        let f = dialog.save_file().await;
+        let Some(st) = weak.upgrade() else { return };
+        match f {
+            Some(f) => send(&st, Request::Save { id, path: f.path().to_path_buf(), then_close }),
+            None => st.borrow_mut().exiting = false,
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("cannot show the save dialog: {e}");
+        st.borrow_mut().exiting = false;
+    }
+}
+
+/// Page edits, save and undo for the active tab (desktop only: `commands::action` keeps them off on the web).
+#[cfg(not(target_arch = "wasm32"))]
+fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands::Action) {
+    use crate::{commands::Action::*, organize::insert_at, save::extract_name};
+    use pdf_core::EditOp;
+    if ui.get_show_home() {
+        return;
+    }
+    let Some((id, n, page, path)) =
+        st.borrow().tabs.active_tab().map(|t| (t.doc.id, t.doc.page_count, t.page, t.doc.path.clone()))
+    else {
+        return;
+    };
+    // Organize acts on its selection; the viewer on the current page
+    let pages = if ui.get_organize_open() { st.borrow().page_sel.pages() } else { vec![page] };
+    let need_pages = || {
+        if pages.is_empty() {
+            ui.invoke_show_toast("Select pages first".into());
+        }
+        !pages.is_empty()
+    };
+    let spawn = |f: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>| {
+        if let Err(e) = slint::spawn_local(f) {
+            eprintln!("cannot show the file dialog: {e}");
+        }
+    };
+    let weak = Rc::downgrade(st);
+    match a {
+        RotatePagesCw | RotatePagesCcw if need_pages() => {
+            let quarter_turns = if a == RotatePagesCw { 1 } else { -1 };
+            send(st, Request::Edit(id, EditOp::RotatePages { pages, quarter_turns }));
+        }
+        DeletePages if need_pages() => send(st, Request::Edit(id, EditOp::DeletePages { pages })),
+        InsertPages => {
+            let (at, ui_weak) = (insert_at(&pages, n), ui.as_weak());
+            spawn(Box::pin(async move {
+                let Some(f) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_file().await else { return };
+                let (Some(st), Some(ui)) = (weak.upgrade(), ui_weak.upgrade()) else { return };
+                match std::fs::read(f.path()) {
+                    Ok(bytes) => send(&st, Request::Edit(id, EditOp::InsertFromBytes { at, bytes, password: None })),
+                    Err(e) => ui.invoke_show_toast(format!("Couldn't read {}: {e}", f.file_name()).into()),
+                }
+            }));
+        }
+        ExtractPages if need_pages() => {
+            let mut dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(extract_name(&path));
+            if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
+                dialog = dialog.set_directory(d);
+            }
+            spawn(Box::pin(async move {
+                let Some(f) = dialog.save_file().await else { return };
+                if let Some(st) = weak.upgrade() {
+                    send(&st, Request::Export { id, pages, split: false, dir_or_path: f.path().to_path_buf() });
+                }
+            }));
+        }
+        SplitPages => {
+            // a part starts at each selected page; nothing selected = one file per page
+            let starts = if pages.is_empty() { (0..n).collect() } else { pages };
+            let mut dialog = rfd::AsyncFileDialog::new();
+            if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
+                dialog = dialog.set_directory(d);
+            }
+            spawn(Box::pin(async move {
+                let Some(dir) = dialog.pick_folder().await else { return };
+                if let Some(st) = weak.upgrade() {
+                    send(&st, Request::Export { id, pages: starts, split: true, dir_or_path: dir.path().to_path_buf() });
+                }
+            }));
+        }
+        Save => save_doc(st, id, false, false),
+        SaveAs => save_doc(st, id, true, false),
+        Undo => send(st, Request::Undo(id)),
+        Redo => send(st, Request::Redo(id)),
+        _ => {}
+    }
 }
 
 /// Scrolls the current search hit into view (a third down the viewport) and redraws the highlights.
@@ -1016,9 +1298,15 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         CloseTab => {
             let id = st.borrow().tabs.active;
             if let Some(id) = id {
-                switch_tab(ui, st, TabAction::Close(id));
+                close_tab(ui, st, id);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | ExtractPages | SplitPages | Save | SaveAs | Undo
+        | Redo => edit_command(ui, st, a),
+        #[cfg(target_arch = "wasm32")]
+        RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | ExtractPages | SplitPages | Save | SaveAs | Undo
+        | Redo => {}
         NextTab => {
             switch_tab(ui, st, TabAction::NextTab);
             ui.set_show_home(st.borrow().tabs.active.is_none());
@@ -1177,7 +1465,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         ui.set_show_home(false);
     });
     // closing the last tab shows Home (in switch_tab); closing one from Home stays on Home
-    on!(on_close_tab, |ui, st, id| switch_tab(&ui, st, TabAction::Close(DocId(id as u64))));
+    on!(on_close_tab, |ui, st, id| close_tab(&ui, st, DocId(id as u64)));
     ui.on_palette_query_changed({
         let weak = ui.as_weak();
         move |q| {
@@ -1219,12 +1507,30 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
             Some(Shortcut::CloseTab) => "tab.close",
             Some(Shortcut::NextTab) => "tab.next",
+            Some(Shortcut::Save) => "file.save",
+            Some(Shortcut::SaveAs) => "file.save-as",
+            Some(Shortcut::Undo) => "edit.undo",
+            Some(Shortcut::Redo) => "edit.redo",
             _ => return false,
         };
         run_command(&ui, st, id);
         true
     });
 
+    ui.set_page_edit_enabled(crate::commands::action("page.delete").is_some());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (weak, s) = (ui.as_weak(), st.clone());
+        ui.window().on_close_requested(move || {
+            let Some(ui) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
+            if s.borrow().dirty.is_empty() {
+                return slint::CloseRequestResponse::HideWindow;
+            }
+            s.borrow_mut().exiting = true;
+            continue_exit(&ui, &s);
+            slint::CloseRequestResponse::KeepWindowShown
+        });
+    }
     set_tools(ui, "all");
     ui.set_about_version(env!("CARGO_PKG_VERSION").into());
     ui.set_find_shortcut(crate::commands::shortcut_label("Mod+K", cfg!(target_os = "macos")).into());

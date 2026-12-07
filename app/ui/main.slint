@@ -104,6 +104,7 @@ export component MainWindow inherits Window {
     in-out property <bool> organize-open: false;
     in property <[GridItem]> grid <=> org.grid;
     in property <int> selected-count <=> org.selected-count;
+    in property <bool> page-edit-enabled <=> org.edit-enabled;
     callback grid-click <=> org.grid-click;
     callback grid-open(int);
     callback grid-viewport-changed <=> org.grid-viewport-changed;

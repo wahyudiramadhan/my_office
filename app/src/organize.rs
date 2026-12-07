@@ -13,6 +13,11 @@ pub fn grid_range(scroll_y: f32, w: f32, h: f32, n: u16) -> std::ops::Range<u16>
     (first * cols).min(n as usize) as u16..(last * cols).min(n as usize) as u16
 }
 
+/// Where inserted pages go: after the last selected page (`sel` is sorted), else at the end.
+pub fn insert_at(sel: &[u16], page_count: u16) -> u16 {
+    sel.last().map_or(page_count, |p| p + 1)
+}
+
 /// Selected pages in the organize grid (Ctrl/Cmd toggles, Shift selects a range from the anchor).
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Selection {
@@ -56,6 +61,12 @@ mod tests {
         let r = grid_range(4.0 * 256.0, 800.0, 2.0 * 256.0, 60);
         assert_eq!(r, 12..28); // rows 3..=6: visible 4-5 plus one each side
         assert_eq!(grid_range(1e6, 800.0, 500.0, 60), 60..60);
+    }
+
+    #[test]
+    fn insert_goes_after_last_selected_or_at_end() {
+        assert_eq!(insert_at(&[1, 4], 9), 5);
+        assert_eq!(insert_at(&[], 9), 9);
     }
 
     #[test]

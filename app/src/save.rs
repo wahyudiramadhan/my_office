@@ -30,9 +30,33 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     res
 }
 
+/// Default Extract file name: `<name> (pages).pdf`.
+pub fn extract_name(doc: &Path) -> String {
+    let stem = doc.file_stem().map_or("Document".into(), |s| s.to_string_lossy());
+    format!("{stem} (pages).pdf")
+}
+
+/// Writes `<dir>/<base>.pdf`, or `<base> 2.pdf`, `<base> 3.pdf`… if taken. Never replaces a file.
+pub fn write_new(dir: &Path, base: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    for n in 1u32.. {
+        let p = dir.join(if n == 1 { format!("{base}.pdf") } else { format!("{base} {n}.pdf") });
+        // create_new fails if the name exists, so a file appearing meanwhile is not overwritten either
+        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => r?,
+        };
+        if let Err(e) = f.write_all(bytes).and_then(|_| f.sync_all()) {
+            let _ = std::fs::remove_file(&p);
+            return Err(e);
+        }
+        return Ok(p);
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::atomic_write;
+    use super::{atomic_write, extract_name, write_new};
     use std::path::PathBuf;
 
     fn scratch() -> PathBuf {
@@ -83,6 +107,24 @@ mod tests {
         let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn write_new_never_overwrites() {
+        let d = scratch();
+        std::fs::write(d.join("a (part 1).pdf"), "old").unwrap();
+        std::fs::write(d.join("a (part 1) 2.pdf"), "old").unwrap();
+        assert_eq!(write_new(&d, "a (part 1)", b"x").unwrap(), d.join("a (part 1) 3.pdf"));
+        assert_eq!(write_new(&d, "a (part 2)", b"y").unwrap(), d.join("a (part 2).pdf"));
+        assert_eq!(std::fs::read(d.join("a (part 1).pdf")).unwrap(), b"old");
+        assert_eq!(std::fs::read(d.join("a (part 1) 3.pdf")).unwrap(), b"x");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn extract_name_uses_stem() {
+        assert_eq!(extract_name(std::path::Path::new("/x/Report.pdf")), "Report (pages).pdf");
+        assert_eq!(extract_name(std::path::Path::new("")), "Document (pages).pdf");
     }
 
     #[cfg(unix)]

@@ -37,6 +37,8 @@ component HeaderButton inherits Rectangle {
 export component Organize inherits Rectangle {
     in property <[GridItem]> grid;
     in property <int> selected-count;
+    // false on the web: page edits stay "coming soon" there
+    in property <bool> edit-enabled;
     // false while closed: height 0 is reported, so Rust renders nothing
     in property <bool> shown;
     callback grid-click(int, bool /* ctrl/cmd */, bool /* shift */);
@@ -46,6 +48,8 @@ export component Organize inherits Rectangle {
     callback close();
     public function focus-grid() { fs.focus(); }
 
+    // rotate, delete and extract act on the selection
+    property <bool> needs-pages: root.edit-enabled && root.selected-count == 0;
     property <int> cols: Math.max(1, Math.floor(fl.width / 196px));
     property <int> rows: Math.ceil(root.grid.length / root.cols);
     function report() {
@@ -64,8 +68,9 @@ export component Organize inherits Rectangle {
                 root.close();
                 return accept;
             }
-            // only the palette and open stay reachable; the hidden viewer must not react to anything else
-            if (e.modifiers.control || e.modifiers.meta) && (e.text.to-lowercase() == "k" || e.text.to-lowercase() == "o") {
+            // only the palette, open, save and undo/redo stay reachable; the hidden viewer must not react to anything else
+            if (e.modifiers.control || e.modifiers.meta) && (e.text.to-lowercase() == "k" || e.text.to-lowercase() == "o"
+                    || e.text.to-lowercase() == "s" || e.text.to-lowercase() == "z" || e.text.to-lowercase() == "y") {
                 return reject;
             }
             accept
@@ -88,12 +93,13 @@ export component Organize inherits Rectangle {
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
-            HeaderButton { icon: @image-url("icons/rotate-ccw.svg"); label: @tr("Rotate left"); clicked => { root.run-command("page.rotate-ccw"); } }
-            HeaderButton { icon: @image-url("icons/rotate-cw.svg"); label: @tr("Rotate right"); clicked => { root.run-command("page.rotate-cw"); } }
-            HeaderButton { icon: @image-url("icons/trash.svg"); label: @tr("Delete"); clicked => { root.run-command("page.delete"); } }
-            HeaderButton { icon: @image-url("icons/file-input.svg"); label: @tr("Insert"); clicked => { root.run-command("page.insert"); } }
-            HeaderButton { icon: @image-url("icons/file-output.svg"); label: @tr("Extract"); clicked => { root.run-command("page.extract"); } }
-            HeaderButton { icon: @image-url("icons/scissors.svg"); label: @tr("Split"); clicked => { root.run-command("page.split"); } }
+            HeaderButton { icon: @image-url("icons/rotate-ccw.svg"); label: @tr("Rotate left"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.rotate-ccw"); } }
+            HeaderButton { icon: @image-url("icons/rotate-cw.svg"); label: @tr("Rotate right"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.rotate-cw"); } }
+            HeaderButton { icon: @image-url("icons/trash.svg"); label: @tr("Delete"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.delete"); } }
+            HeaderButton { icon: @image-url("icons/file-input.svg"); label: @tr("Insert"); soon: !root.edit-enabled; clicked => { root.run-command("page.insert"); } }
+            HeaderButton { icon: @image-url("icons/file-output.svg"); label: @tr("Extract"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.extract"); } }
+            // nothing selected: one file per page; else a part starts at each selected page
+            HeaderButton { icon: @image-url("icons/scissors.svg"); label: @tr("Split"); soon: !root.edit-enabled; clicked => { root.run-command("page.split"); } }
             // previous / next selected page: not wired yet (coming soon)
             HeaderButton { icon: @image-url("icons/chevron-left.svg"); label: @tr("Previous selected page"); }
             HeaderButton { icon: @image-url("icons/chevron-right.svg"); label: @tr("Next selected page"); }

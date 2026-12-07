@@ -36,6 +36,8 @@ pub enum TabAction {
     NextTab,
     EnterRead,
     LeaveRead,
+    /// The document was edited (same id): new pages, page clamped. Keeps the tab's path (Save As may have moved it).
+    Replace(DocInfo),
 }
 
 impl Tabs {
@@ -114,6 +116,13 @@ impl Tabs {
                     if let Some(m) = t.read_prev.take() {
                         t.mode = m;
                     }
+                }
+            }
+            TabAction::Replace(d) => {
+                if let Some(i) = self.index(d.id) {
+                    let t = &mut self.tabs[i];
+                    t.doc = DocInfo { path: std::mem::take(&mut t.doc.path), ..d };
+                    t.page = t.page.min(t.doc.page_count.saturating_sub(1));
                 }
             }
             TabAction::NextTab => {
@@ -228,6 +237,18 @@ mod tests {
         t.apply(TabAction::SetMode(ViewMode::Single));
         t.apply(TabAction::LeaveRead);
         assert_eq!(t.active_tab().unwrap().mode, ViewMode::Single);
+    }
+
+    #[test]
+    fn replace_clamps_page() {
+        let mut t = three();
+        t.apply(TabAction::Activate(DocId(2)));
+        t.apply(TabAction::SetPage(4));
+        t.apply(TabAction::Activate(DocId(1)));
+        t.apply(TabAction::Replace(doc(2, 3)));
+        let tab = t.tabs.iter().find(|x| x.doc.id == DocId(2)).unwrap();
+        assert_eq!((tab.page, tab.doc.page_count), (2, 3));
+        assert_eq!(t.active, Some(DocId(1)), "replace does not activate");
     }
 
     #[test]

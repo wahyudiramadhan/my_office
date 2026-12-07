@@ -1,5 +1,5 @@
 use crate::page_cache::PageKey;
-use pdf_core::{CoreError, DocId, DocInfo, DocStore, OutlineItem, RenderedPage, SearchResult, TextRun};
+use pdf_core::{CoreError, DocId, DocInfo, DocStore, EditOp, OutlineItem, RenderedPage, SearchResult, TextRun};
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
@@ -25,7 +25,16 @@ pub enum Request {
     TextLayer(DocId, u16),
     Search(DocId, String),
     NewBlank,
+    Edit(DocId, EditOp),
+    Undo(DocId),
+    Redo(DocId),
+    Save { id: DocId, path: PathBuf, then_close: bool },
+    /// `split`: `pages` are where each part starts; else the pages to extract into the file `dir_or_path`.
+    Export { id: DocId, pages: Vec<u16>, split: bool, dir_or_path: PathBuf },
 }
+
+/// (dirty, can_undo, can_redo) after the request.
+pub type EditFlags = (bool, bool, bool);
 
 pub enum Response {
     Opened(Result<DocInfo, CoreError>, PathBuf),
@@ -34,6 +43,49 @@ pub enum Response {
     TextLayer(DocId, u16, Result<Arc<Vec<TextRun>>, CoreError>),
     Searched(DocId, String, Result<SearchResult, CoreError>),
     Blank(Result<Vec<u8>, CoreError>),
+    /// Edit, undo or redo; `Ok(None)` = nothing to undo/redo.
+    Edited(DocId, Result<Option<DocInfo>, CoreError>, EditFlags),
+    Saved(DocId, PathBuf, Result<(), String>, bool /* then_close */, EditFlags),
+    /// Number of files written; the bool is "source had a password" (the output has none).
+    Exported(Result<usize, String>, bool),
+}
+
+fn flags(store: &DocStore, id: DocId) -> EditFlags {
+    (store.is_dirty(id), store.can_undo(id), store.can_redo(id))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), String> {
+    crate::save::atomic_write(path, store.bytes(id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    store.mark_saved(id);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, out: &std::path::Path) -> Result<usize, String> {
+    let e = |e: CoreError| e.to_string();
+    if !split {
+        crate::save::atomic_write(out, &store.extract(id, pages).map_err(e)?).map_err(|e| e.to_string())?;
+        return Ok(1);
+    }
+    let parts = store.split(id, pages).map_err(e)?;
+    let path = &store.info(id).map_err(e)?.path;
+    let stem = path.file_stem().map_or("Document".into(), |s| s.to_string_lossy());
+    for (i, b) in parts.iter().enumerate() {
+        crate::save::write_new(out, &format!("{stem} (part {})", i + 1), b).map_err(|e| e.to_string())?;
+    }
+    Ok(parts.len())
+}
+
+// web: PDFium cannot save in the wasm build; the commands are "coming soon" there and never send these
+#[cfg(target_arch = "wasm32")]
+fn save(_: &mut DocStore, _: DocId, _: &std::path::Path) -> Result<(), String> {
+    Err("saving is not available on the web yet".into())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn export(_: &DocStore, _: DocId, _: &[u16], _: bool, _: &std::path::Path) -> Result<usize, String> {
+    Err("exporting is not available on the web yet".into())
 }
 
 /// Pops the next request, dropping `Render`s that are no longer wanted. Others are never dropped.
@@ -88,6 +140,19 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
             let res = store.search(id, &q);
             Response::Searched(id, q, res)
         }
+        Request::Edit(id, op) => {
+            let res = store.edit(id, op).map(Some);
+            Response::Edited(id, res, flags(store, id))
+        }
+        Request::Undo(id) => Response::Edited(id, store.undo(id), flags(store, id)),
+        Request::Redo(id) => Response::Edited(id, store.redo(id), flags(store, id)),
+        Request::Save { id, path, then_close } => {
+            let res = save(store, id, &path);
+            Response::Saved(id, path, res, then_close, flags(store, id))
+        }
+        Request::Export { id, pages, split, dir_or_path } => {
+            Response::Exported(export(store, id, &pages, split, &dir_or_path), store.has_password(id))
+        }
     })
 }
 
@@ -104,6 +169,11 @@ fn panicked(r: &Request) -> Option<Response> {
         Request::TextLayer(id, p) => Response::TextLayer(*id, *p, Err(e())),
         Request::Search(id, q) => Response::Searched(*id, q.clone(), Err(e())),
         Request::NewBlank => Response::Blank(Err(e())),
+        Request::Edit(id, _) | Request::Undo(id) | Request::Redo(id) => Response::Edited(*id, Err(e()), (true, false, false)),
+        Request::Save { id, path, then_close } => {
+            Response::Saved(*id, path.clone(), Err(e().to_string()), *then_close, (true, false, false))
+        }
+        Request::Export { .. } => Response::Exported(Err(e().to_string()), false),
     })
 }
 

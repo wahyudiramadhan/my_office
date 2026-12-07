@@ -176,6 +176,11 @@ impl DocStore {
         self.docs.get(&id).is_some_and(|e| e.history.rev != e.history.saved_rev)
     }
 
+    /// Opened with a password (extract/split output is then not password-protected).
+    pub fn has_password(&self, id: DocId) -> bool {
+        self.docs.get(&id).is_some_and(|e| e.password.is_some())
+    }
+
     /// The current document bytes (what Save writes).
     pub fn bytes(&self, id: DocId) -> Result<&[u8], CoreError> {
         self.docs.get(&id).map(|e| e.bytes.as_slice()).ok_or(CoreError::UnknownDoc(id.0))
