@@ -2882,6 +2882,8 @@ version = "0.1.0"
 dependencies = [
  "i-slint-backend-testing",
  "pdf-core",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
 ]
