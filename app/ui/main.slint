@@ -94,9 +94,13 @@ export component MainWindow inherits Window {
 
     // declared before the bar so the bar's tooltip draws above it
     content := Rectangle {
+        x: 0px;
         y: topbar.height;
+        width: root.width;
         height: root.height - topbar.height;
         if root.show-home: Home {
+            width: parent.width;
+            height: parent.height;
             recent: root.recent;
             query <=> root.recent-query;
             engine-ready: root.engine-ready;
@@ -110,6 +114,8 @@ export component MainWindow inherits Window {
         }
 
         keys := FocusScope {
+            width: parent.width;
+            height: parent.height;
             // kept alive while Home shows so the view size and Rust state are not reset
             visible: !root.show-home;
             key-pressed(e) => {
@@ -160,6 +166,9 @@ export component MainWindow inherits Window {
     }
 
     topbar := TopBar {
+        x: 0px;
+        y: 0px;
+        width: root.width;
         height: 36px;
         tabs: root.tabs;
         active-tab: root.active-tab;
