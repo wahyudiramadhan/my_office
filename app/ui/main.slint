@@ -1,0 +1,7 @@
+export component MainWindow inherits Window {
+    // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
+    out property <string> app-title: "My Office — PDF";
+    title: app-title;
+    min-width: 800px;
+    min-height: 600px;
+}

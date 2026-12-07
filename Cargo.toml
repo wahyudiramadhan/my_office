@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/pdf-core", "app"]
+resolver = "2"
