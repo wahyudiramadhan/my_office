@@ -4,7 +4,7 @@ use crate::{
     layout::{
         scroll_for_page,
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
-        PAGE_GAP, PX_PER_PT,
+        PX_PER_PT,
     },
     organize::{grid_range, Selection, GRID_W},
     page_cache::{PageCache, PageKey, DEFAULT_BUDGET},

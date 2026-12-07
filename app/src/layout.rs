@@ -55,9 +55,8 @@ pub fn compute_layout(
     // Rows of (page index, w, h): one page per row, or pairs in TwoPage.
     let sz = |i: usize| px_size(&pages[i], zoom, rot);
     let rows: Vec<Vec<usize>> = match mode {
-        ViewMode::Single => (pages.len() > current as usize)
-            .then(|| vec![vec![current as usize]])
-            .unwrap_or_default(),
+        ViewMode::Single if pages.len() > current as usize => vec![vec![current as usize]],
+        ViewMode::Single => Vec::new(),
         ViewMode::Continuous => (0..pages.len()).map(|i| vec![i]).collect(),
         ViewMode::TwoPage => (0..pages.len()).step_by(2).map(|i| (i..pages.len().min(i + 2)).collect()).collect(),
     };
@@ -94,7 +93,7 @@ pub fn dominant_page(l: &Layout, scroll_y: f32, viewport_h: f32) -> u16 {
     let mut best: Option<(&Placed, f32)> = None;
     for p in &l.placed {
         let a = area(p);
-        if best.map_or(true, |(_, b)| a > b) {
+        if best.is_none_or(|(_, b)| a > b) {
             best = Some((p, a));
         }
     }
