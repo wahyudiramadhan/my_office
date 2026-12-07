@@ -98,6 +98,8 @@ pub struct AppState {
     dirty: HashSet<DocId>,
     /// The window close was requested: dirty tabs are being confirmed one by one.
     exiting: bool,
+    /// Edit/undo/redo sent and not answered yet; further edits of that document wait (they would race it).
+    pending_edit: HashSet<DocId>,
     /// Web: the recent list as IndexedDB last published it.
     #[cfg(target_arch = "wasm32")]
     web_recent: Vec<home::Entry>,
@@ -167,6 +169,7 @@ impl AppState {
             pending_blank: false,
             dirty: HashSet::new(),
             exiting: false,
+            pending_edit: HashSet::new(),
             #[cfg(target_arch = "wasm32")]
             web_recent: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -466,6 +469,7 @@ fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
             s.cache.drop_doc(id);
             s.outlines.remove(&id);
             s.dirty.remove(&id);
+            s.pending_edit.remove(&id);
             forget_doc(&mut s, id);
         }
         // a tab left in Read mode comes back to its own mode once Read is off
@@ -794,6 +798,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 return;
             }
             Response::Edited(id, res, (dirty, ..)) => {
+                s.pending_edit.remove(&id);
                 let info = match res {
                     Ok(Some(info)) => info,
                     Ok(None) => return, // nothing to undo/redo
@@ -890,6 +895,11 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
     refresh(ui, st);
 }
 
+/// Dirty, or an edit is still on its way (it will most likely make it dirty).
+fn unsaved(s: &AppState, id: DocId) -> bool {
+    s.dirty.contains(&id) || s.pending_edit.contains(&id)
+}
+
 fn set_dirty(s: &mut AppState, id: DocId, dirty: bool) {
     if dirty {
         s.dirty.insert(id);
@@ -936,7 +946,7 @@ fn close_now(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
 /// Closes a tab; a dirty one asks Save / Don't save / Cancel first (desktop).
 fn close_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     #[cfg(not(target_arch = "wasm32"))]
-    if st.borrow().dirty.contains(&id) {
+    if unsaved(&st.borrow(), id) {
         return confirm_close(ui, st, id);
     }
     switch_tab(ui, st, TabAction::Close(id));
@@ -949,7 +959,7 @@ fn continue_exit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
         if !s.exiting {
             return;
         }
-        s.tabs.tabs.iter().map(|t| t.doc.id).find(|d| s.dirty.contains(d))
+        s.tabs.tabs.iter().map(|t| t.doc.id).find(|&d| unsaved(&s, d))
     };
     match next {
         Some(id) => {
@@ -970,11 +980,15 @@ fn confirm_close(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     let name = st.borrow().tabs.tabs.iter().find(|t| t.doc.id == id).map_or(String::new(), |t| {
         t.doc.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())
     });
-    let dialog = rfd::AsyncMessageDialog::new()
-        .set_level(MessageLevel::Warning)
-        .set_title("Save changes?")
-        .set_description(format!("Do you want to save the changes you made to \"{name}\"?"))
-        .set_buttons(MessageButtons::YesNoCancelCustom("Save".into(), "Don't save".into(), "Cancel".into()));
+    let make = || {
+        rfd::AsyncMessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title("Save changes?")
+            .set_description(format!("Do you want to save the changes you made to \"{name}\"?"))
+            .set_buttons(MessageButtons::YesNoCancelCustom("Save".into(), "Don't save".into(), "Cancel".into()))
+    };
+    use slint::winit_030::WinitWindowAccessor;
+    let dialog = ui.window().with_winit_window(|w| make().set_parent(w)).unwrap_or_else(make);
     let (weak, st_weak) = (ui.as_weak(), Rc::downgrade(st));
     let spawned = slint::spawn_local(async move {
         let res = dialog.show().await;
@@ -1022,6 +1036,15 @@ fn save_doc(st: &Rc<RefCell<AppState>>, id: DocId, save_as: bool, then_close: bo
     }
 }
 
+/// Sends an Edit/Undo/Redo unless one for the same document is still on its way.
+#[cfg(not(target_arch = "wasm32"))]
+fn send_edit(st: &RefCell<AppState>, r: Request) {
+    let (Request::Edit(id, _) | Request::Undo(id) | Request::Redo(id)) = &r else { return send(st, r) };
+    if st.borrow_mut().pending_edit.insert(*id) {
+        send(st, r);
+    }
+}
+
 /// Page edits, save and undo for the active tab (desktop only: `commands::action` keeps them off on the web).
 #[cfg(not(target_arch = "wasm32"))]
 fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands::Action) {
@@ -1050,18 +1073,21 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
     };
     let weak = Rc::downgrade(st);
     match a {
+        RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | Undo | Redo if st.borrow().pending_edit.contains(&id) => {
+            ui.invoke_show_toast("Please wait…".into());
+        }
         RotatePagesCw | RotatePagesCcw if need_pages() => {
             let quarter_turns = if a == RotatePagesCw { 1 } else { -1 };
-            send(st, Request::Edit(id, EditOp::RotatePages { pages, quarter_turns }));
+            send_edit(st, Request::Edit(id, EditOp::RotatePages { pages, quarter_turns }));
         }
-        DeletePages if need_pages() => send(st, Request::Edit(id, EditOp::DeletePages { pages })),
+        DeletePages if need_pages() => send_edit(st, Request::Edit(id, EditOp::DeletePages { pages })),
         InsertPages => {
             let (at, ui_weak) = (insert_at(&pages, n), ui.as_weak());
             spawn(Box::pin(async move {
                 let Some(f) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_file().await else { return };
                 let (Some(st), Some(ui)) = (weak.upgrade(), ui_weak.upgrade()) else { return };
                 match std::fs::read(f.path()) {
-                    Ok(bytes) => send(&st, Request::Edit(id, EditOp::InsertFromBytes { at, bytes, password: None })),
+                    Ok(bytes) => send_edit(&st, Request::Edit(id, EditOp::InsertFromBytes { at, bytes, password: None })),
                     Err(e) => ui.invoke_show_toast(format!("Couldn't read {}: {e}", f.file_name()).into()),
                 }
             }));
@@ -1079,8 +1105,12 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
             }));
         }
         SplitPages => {
-            // a part starts at each selected page; nothing selected = one file per page
-            let starts = if pages.is_empty() { (0..n).collect() } else { pages };
+            // a part starts at each selected page (page 1 always starts one)
+            if !pages.iter().any(|&p| p > 0) {
+                ui.invoke_show_toast("Select the pages where new parts start".into());
+                return;
+            }
+            let starts = pages;
             let mut dialog = rfd::AsyncFileDialog::new();
             if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
                 dialog = dialog.set_directory(d);
@@ -1094,8 +1124,8 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
         }
         Save => save_doc(st, id, false, false),
         SaveAs => save_doc(st, id, true, false),
-        Undo => send(st, Request::Undo(id)),
-        Redo => send(st, Request::Redo(id)),
+        Undo => send_edit(st, Request::Undo(id)),
+        Redo => send_edit(st, Request::Redo(id)),
         _ => {}
     }
 }
@@ -1523,7 +1553,11 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let (weak, s) = (ui.as_weak(), st.clone());
         ui.window().on_close_requested(move || {
             let Some(ui) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
-            if s.borrow().dirty.is_empty() {
+            if s.borrow().exiting {
+                return slint::CloseRequestResponse::KeepWindowShown; // its dialogs are already on the way
+            }
+            let any = { let b = s.borrow(); b.tabs.tabs.iter().any(|t| unsaved(&b, t.doc.id)) };
+            if !any {
                 return slint::CloseRequestResponse::HideWindow;
             }
             s.borrow_mut().exiting = true;

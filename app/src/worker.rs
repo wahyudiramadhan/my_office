@@ -57,6 +57,10 @@ fn flags(store: &DocStore, id: DocId) -> EditFlags {
 #[cfg(not(target_arch = "wasm32"))]
 fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), String> {
     crate::save::atomic_write(path, store.bytes(id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // Save As: the document now lives at `path` (reopening it must find this tab; split names come from it)
+    if store.info(id).map_err(|e| e.to_string())?.path != path {
+        store.set_path(id, path).map_err(|e| e.to_string())?;
+    }
     store.mark_saved(id);
     Ok(())
 }
@@ -72,7 +76,8 @@ fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, out: &std::pa
     let path = &store.info(id).map_err(e)?.path;
     let stem = path.file_stem().map_or("Document".into(), |s| s.to_string_lossy());
     for (i, b) in parts.iter().enumerate() {
-        crate::save::write_new(out, &format!("{stem} (part {})", i + 1), b).map_err(|e| e.to_string())?;
+        crate::save::write_new(out, &format!("{stem} (part {})", i + 1), b)
+            .map_err(|e| format!("wrote {i} of {}: {e}", parts.len()))?;
     }
     Ok(parts.len())
 }

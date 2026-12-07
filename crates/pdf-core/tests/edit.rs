@@ -193,3 +193,25 @@ fn extract_and_split() {
     assert!(matches!(s.extract(id, &[]), Err(CoreError::InvalidEdit(_))));
     assert!(matches!(s.split(id, &[3]), Err(CoreError::PageOutOfRange { .. })));
 }
+
+#[test]
+fn set_path_rekeys_after_save_as() {
+    let dir = std::env::temp_dir().join(format!("set-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (old, new, other) = (dir.join("old.pdf"), dir.join("new.pdf"), dir.join("other.pdf"));
+    for p in [&old, &new, &other] {
+        std::fs::write(p, hello_bytes()).unwrap();
+    }
+    let mut s = store();
+    let id = s.open(&old, None).unwrap().id;
+    let other_id = s.open(&other, None).unwrap().id;
+    assert!(s.set_path(id, &other).is_err(), "already open as another doc");
+    assert_eq!(s.open(&old, None).unwrap().id, id, "a failed set_path changes nothing");
+    s.set_path(id, &new).unwrap();
+    assert_eq!(s.info(id).unwrap().path, std::fs::canonicalize(&new).unwrap());
+    assert_eq!(s.open(&new, None).unwrap().id, id);
+    let reopened = s.open(&old, None).unwrap().id;
+    assert!(reopened != id && reopened != other_id);
+    drop(s);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

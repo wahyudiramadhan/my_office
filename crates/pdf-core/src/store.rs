@@ -165,6 +165,21 @@ impl DocStore {
         Ok(())
     }
 
+    /// After Save As: `id` now lives at `new` (which must exist), so `open(new)` finds it and `open(old)` reads the old file.
+    /// Fails without changing anything if `new` is already open as another document.
+    pub fn set_path(&mut self, id: DocId, new: &Path) -> Result<(), CoreError> {
+        let canon = std::fs::canonicalize(new).map_err(|e| CoreError::Io(e.to_string()))?;
+        if self.by_path.get(&canon).is_some_and(|&other| other != id) {
+            return Err(CoreError::Io(format!("{} is already open", canon.display())));
+        }
+        let e = self.docs.get_mut(&id).ok_or(CoreError::UnknownDoc(id.0))?;
+        self.by_path.remove(&e.key);
+        self.by_path.insert(canon.clone(), id);
+        e.key = canon.clone();
+        e.info.path = canon;
+        Ok(())
+    }
+
     pub fn info(&self, id: DocId) -> Result<&DocInfo, CoreError> {
         self.docs.get(&id).map(|e| &e.info).ok_or(CoreError::UnknownDoc(id.0))
     }
