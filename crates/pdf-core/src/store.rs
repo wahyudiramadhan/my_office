@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex};
 // PDFium is not thread-safe: every call into it (load, query, close) goes through this lock.
 static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
 
-fn lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
     PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -27,16 +27,15 @@ pub struct DocInfo {
     pub pages: Vec<PageSize>,
 }
 
-struct Entry {
-    info: DocInfo,
-    #[allow(dead_code)] // consumed by the render/text tasks
-    doc: PdfDocument<'static>,
+pub(crate) struct Entry {
+    pub(crate) info: DocInfo,
+    pub(crate) doc: PdfDocument<'static>,
 }
 
 pub struct DocStore {
     next_id: u64,
     by_path: HashMap<PathBuf, DocId>,
-    docs: HashMap<DocId, Entry>,
+    pub(crate) docs: HashMap<DocId, Entry>,
 }
 
 impl Default for DocStore {
