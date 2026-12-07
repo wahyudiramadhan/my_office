@@ -34,8 +34,18 @@ pub struct SearchResult {
     pub truncated: bool,
 }
 
-fn rect_pt(r: PdfRect, page_h: f32) -> RectPt {
-    RectPt { x: r.left().value, y: page_h - r.top().value, w: r.width().value, h: r.height().value }
+// Device space of PDFium's own page transform (handles /Rotate and box origin); 1/K pt precision.
+const K: f32 = 16.0;
+
+/// PDF user-space rect -> displayed page (R0), pt, top-left origin.
+fn rect_pt(p: &PdfPage, r: PdfRect) -> Result<RectPt, CoreError> {
+    let cfg = PdfRenderConfig::new().set_target_size((p.width().value * K) as i32, (p.height().value * K) as i32);
+    let pt = |x, y| {
+        p.points_to_pixels(x, y, &cfg).map_err(|e| CoreError::Corrupt(e.to_string())).map(|(x, y)| (x as f32 / K, y as f32 / K))
+    };
+    let (x0, y0) = pt(r.left(), r.bottom())?;
+    let (x1, y1) = pt(r.right(), r.top())?;
+    Ok(RectPt { x: x0.min(x1), y: y0.min(y1), w: (x1 - x0).abs(), h: (y1 - y0).abs() })
 }
 
 fn walk(first: Option<PdfBookmark<'_>>) -> Vec<OutlineItem> {
@@ -62,12 +72,11 @@ impl DocStore {
     pub fn text_layer(&self, id: DocId, page: u16) -> Result<Vec<TextRun>, CoreError> {
         let entry = self.docs.get(&id).ok_or(CoreError::UnknownDoc(id.0))?;
         let count = entry.info.page_count;
-        let size = entry.info.pages.get(page as usize).ok_or(CoreError::PageOutOfRange { page, count })?;
-        let h = size.height_pt;
+        entry.info.pages.get(page as usize).ok_or(CoreError::PageOutOfRange { page, count })?;
         let _g = lock();
         let p = entry.doc.pages().get(page).map_err(|e| CoreError::Corrupt(e.to_string()))?;
         let t = p.text().map_err(|e| CoreError::Corrupt(e.to_string()))?;
-        Ok(t.segments().iter().map(|s| TextRun { text: s.text(), rect: rect_pt(s.bounds(), h) }).collect())
+        t.segments().iter().map(|s| Ok(TextRun { text: s.text(), rect: rect_pt(&p, s.bounds())? })).collect()
     }
 
     pub fn search(&self, id: DocId, query: &str) -> Result<SearchResult, CoreError> {
@@ -78,7 +87,7 @@ impl DocStore {
             return Ok(res);
         }
         let _g = lock();
-        for (i, size) in entry.info.pages.iter().enumerate() {
+        for i in 0..entry.info.pages.len() {
             let p = entry.doc.pages().get(i as u16).map_err(|e| CoreError::Corrupt(e.to_string()))?;
             let t = p.text().map_err(|e| CoreError::Corrupt(e.to_string()))?;
             let s = t.search(query, &PdfSearchOptions::new()).map_err(|e| CoreError::Corrupt(e.to_string()))?;
@@ -87,7 +96,7 @@ impl DocStore {
                     res.truncated = true;
                     return Ok(res);
                 }
-                let rects = segs.iter().map(|g| rect_pt(g.bounds(), size.height_pt)).collect();
+                let rects = segs.iter().map(|g| rect_pt(&p, g.bounds())).collect::<Result<_, _>>()?;
                 res.hits.push(SearchHit { page: i as u16, rects });
             }
         }

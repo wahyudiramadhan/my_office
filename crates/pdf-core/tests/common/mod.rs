@@ -142,6 +142,28 @@ pub fn regenerate_fixtures(dir: &Path) {
     });
     finish(doc, pages_id, vec![page], None, None).save(dir.join("scan-1p.pdf")).unwrap();
 
+    // Same text, but with /Rotate 90, or a MediaBox that does not start at the origin.
+    let tweak = |f: &dyn Fn(&mut lopdf::Dictionary)| {
+        let mut d = text_doc(&[(595.0, 842.0, "Halo Dunia halaman 1")], title, false);
+        for o in d.objects.values_mut() {
+            if let Object::Dictionary(dict) = o {
+                if dict.get(b"Type").ok().and_then(|t| t.as_name().ok()) == Some(b"Page".as_slice()) {
+                    f(dict);
+                }
+            }
+        }
+        d
+    };
+    tweak(&|p| p.set("Rotate", 90)).save(dir.join("rotated-90.pdf")).unwrap();
+    let mut d = tweak(&|p| p.set("MediaBox", vec![100.into(), 100.into(), 695.into(), 942.into()]));
+    for o in d.objects.values_mut() {
+        if let Object::Stream(st) = o {
+            // Text shifted by the box origin: still 72pt from left, 82pt from top of the visible page.
+            st.set_plain_content(b"BT /F1 24 Tf 172 860 Td (Halo Dunia halaman 1) Tj ET".to_vec());
+        }
+    }
+    d.save(dir.join("offset-box.pdf")).unwrap();
+
     encrypt_to(text_doc(&HELLO, title, false), &dir.join("encrypted.pdf"), "rahasia", "rahasia");
     encrypt_to(text_doc(&HELLO, title, false), &dir.join("owner-only.pdf"), "", "pemilik");
 
