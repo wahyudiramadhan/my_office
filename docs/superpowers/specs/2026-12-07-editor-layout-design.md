@@ -135,3 +135,11 @@ SVG dari **Lucide** (lisensi ISC, cocok dengan gaya referensi), disimpan di `app
 - Animasi (boleh tidak ada).
 - Cara toast ditampilkan (cukup satu `Text` melayang yang hilang sendiri).
 - Test: unit test untuk daftar perintah (filter, dispatch, All tools) dan seleksi Organize. UI dicek manual di desktop (macOS dan Windows bila ada) dan web, dalam tema light dan dark, serta di jendela 800×600.
+
+## Hasil uji terima (2026-12-07, web saja)
+
+Dicek di web (trunk serve, Chrome di panel browser), 800×600, tema light dan dark. Desktop GUI tidak dicek, sesuai arahan user (cek manual hanya di web).
+
+- Lulus: Home dengan bar atas; 2 tab; All tools/Edit memfilter panel; Read = dua halaman tanpa panel; Organize (grid, pilih, klik dua kali → halaman yang benar); palette (filter, Enter menjalankan perintah); item Segera memberi tooltip dan toast; tema dark di semua panel; jendela 800×600.
+- Belum terbukti: shortcut Ctrl/Cmd (lihat catatan Ctrl+K di atas) dan shift/ctrl-klik di grid Organize. Keduanya perlu dicoba dengan keyboard dan mouse sungguhan.
+- Catatan kecil untuk nanti: kotak nomor halaman di rail hanya menampilkan tombol hapus "✕" saat difokus; sebagian besar kontrol tidak punya cincin fokus yang terlihat; toast di tema dark kurang kontras; grid Organize membuat sel untuk semua halaman (gambar saja yang divirtualisasi), cukup sampai ±1–2 ribu halaman.
