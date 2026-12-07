@@ -1,0 +1,106 @@
+use crate::{engine::pdfium, CoreError};
+use pdfium_render::prelude::*;
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex};
+
+// PDFium is not thread-safe: every call into it (load, query, close) goes through this lock.
+static PDFIUM_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DocId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageSize {
+    pub width_pt: f32,
+    pub height_pt: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct DocInfo {
+    pub id: DocId,
+    pub path: PathBuf,
+    pub title: Option<String>,
+    pub page_count: u16,
+    pub pages: Vec<PageSize>,
+}
+
+struct Entry {
+    info: DocInfo,
+    #[allow(dead_code)] // consumed by the render/text tasks
+    doc: PdfDocument<'static>,
+}
+
+pub struct DocStore {
+    next_id: u64,
+    by_path: HashMap<PathBuf, DocId>,
+    docs: HashMap<DocId, Entry>,
+}
+
+impl Default for DocStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DocStore {
+    pub fn new() -> Self {
+        Self { next_id: 1, by_path: HashMap::new(), docs: HashMap::new() }
+    }
+
+    pub fn open(&mut self, path: &Path, password: Option<&str>) -> Result<DocInfo, CoreError> {
+        let io = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::NotFound => CoreError::NotFound(path.display().to_string()),
+            _ => CoreError::Io(e.to_string()),
+        };
+        let _g = lock();
+        let canon = std::fs::canonicalize(path).map_err(io)?;
+        if let Some(e) = self.by_path.get(&canon).and_then(|id| self.docs.get(id)) {
+            return Ok(e.info.clone());
+        }
+        // Whole file in memory: the document survives the source being changed or deleted.
+        let bytes = std::fs::read(&canon).map_err(io)?;
+        let doc = pdfium().load_pdf_from_byte_vec(bytes, password).map_err(|e| match e {
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+                if password.is_none() { CoreError::PasswordRequired } else { CoreError::WrongPassword }
+            }
+            e => CoreError::Corrupt(e.to_string()),
+        })?;
+        let pages: Vec<PageSize> = doc
+            .pages()
+            .iter()
+            .map(|p| PageSize { width_pt: p.width().value, height_pt: p.height().value })
+            .collect();
+        let title = doc
+            .metadata()
+            .get(PdfDocumentMetadataTagType::Title)
+            .map(|t| t.value().to_string())
+            .filter(|t| !t.is_empty());
+        let id = DocId(self.next_id);
+        self.next_id += 1;
+        let info = DocInfo { id, path: canon.clone(), title, page_count: pages.len() as u16, pages };
+        self.by_path.insert(canon, id);
+        self.docs.insert(id, Entry { info: info.clone(), doc });
+        Ok(info)
+    }
+
+    pub fn close(&mut self, id: DocId) -> Result<(), CoreError> {
+        let _g = lock();
+        let e = self.docs.remove(&id).ok_or(CoreError::UnknownDoc(id.0))?;
+        self.by_path.remove(&e.info.path);
+        Ok(())
+    }
+
+    pub fn info(&self, id: DocId) -> Result<&DocInfo, CoreError> {
+        self.docs.get(&id).map(|e| &e.info).ok_or(CoreError::UnknownDoc(id.0))
+    }
+}
+
+impl Drop for DocStore {
+    fn drop(&mut self) {
+        let _g = lock();
+        self.docs.clear();
+    }
+}

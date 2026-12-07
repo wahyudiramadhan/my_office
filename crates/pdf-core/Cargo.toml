@@ -9,4 +9,5 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "1"
 
 [dev-dependencies]
+lopdf = "0.48"
 tempfile = "3"

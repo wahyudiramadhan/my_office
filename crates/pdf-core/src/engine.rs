@@ -20,7 +20,6 @@ pub fn init(lib_dir: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-#[allow(dead_code)] // first caller arrives in Task 3
 pub(crate) fn pdfium() -> &'static Pdfium {
     PDFIUM.get().expect("pdf_core::init must be called first")
 }
