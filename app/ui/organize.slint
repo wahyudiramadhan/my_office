@@ -54,24 +54,34 @@ export component Organize inherits Rectangle {
 
     background: Palette.alternate-background;
     // swallow input so the viewer underneath is not reachable
-    TouchArea { }
+    TouchArea {
+        // the viewer underneath must not scroll with the grid
+        scroll-event(e) => { accept }
+    }
     fs := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape {
                 root.close();
                 return accept;
             }
-            reject
+            // only the palette and open stay reachable; the hidden viewer must not react to anything else
+            if (e.modifiers.control || e.modifiers.meta) && (e.text.to-lowercase() == "k" || e.text.to-lowercase() == "o") {
+                return reject;
+            }
+            accept
         }
     }
     VerticalLayout {
-        HorizontalLayout {
-            height: 48px;
+        // own item with z above the grid so the hover tips are not painted under it
+        Rectangle {
+          z: 5;
+          height: 48px;
+          HorizontalLayout {
             padding-left: 16px;
             padding-right: 12px;
             spacing: 2px;
             Text {
-                text: root.selected-count > 0 ? @tr("{} pages selected", root.selected-count) : @tr("Organize pages");
+                text: root.selected-count > 0 ? @tr("{n} page selected" | "{n} pages selected" % root.selected-count) : @tr("Organize pages");
                 font-size: 14px;
                 font-weight: 600;
                 color: Palette.foreground;
@@ -102,6 +112,7 @@ export component Organize inherits Rectangle {
                 }
                 close-ta := TouchArea { clicked => { root.close(); } }
             }
+          }
         }
         fl := Flickable {
             vertical-stretch: 1;

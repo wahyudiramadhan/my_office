@@ -5,7 +5,7 @@ use crate::{
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
         PAGE_GAP, PX_PER_PT,
     },
-    organize::Selection,
+    organize::{grid_range, Selection, GRID_W},
     page_cache::{PageCache, PageKey, DEFAULT_BUDGET},
     search_nav::{doc_has_text, SearchNav},
     shortcuts::{resolve, Shortcut},
@@ -29,9 +29,6 @@ const ZOOM_DEBOUNCE: Duration = Duration::from_millis(150);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Thumbnail width in logical px (the box in sidebar.slint).
 const THUMB_W: f32 = 120.0;
-/// Organize grid thumbnail width and cell pitch in logical px (the sizes in organize.slint).
-const GRID_W: f32 = 160.0;
-const GRID_STEP: (f32, f32) = (196.0, 256.0);
 
 /// (gen, doc, rotation, zoom, content w, content h, visible pages) as f32 bits.
 type HlSig = (u64, DocId, Rotation, u32, u32, u32, Vec<u16>);
@@ -586,10 +583,7 @@ fn refresh_grid(ui: &MainWindow, st: &mut AppState) -> Vec<PageKey> {
         let row = |i| GridItem { index: i as i32, image: Image::default(), loaded: false, selected: sel.contains(&i) };
         st.grid.set_vec((0..n).map(row).collect::<Vec<_>>());
     }
-    let cols = ((w / GRID_STEP.0).floor() as usize).max(1);
-    let first_row = ((y / GRID_STEP.1).floor() as usize).saturating_sub(1);
-    let last_row = ((y + h) / GRID_STEP.1).ceil() as usize + 1;
-    let range = if open { (first_row * cols).min(n as usize) as u16..(last_row * cols).min(n as usize) as u16 } else { 0..0 };
+    let range = if open { grid_range(y, w, h, n) } else { 0..0 };
     if st.debug && open && st.grid_range != (range.start, range.end) {
         eprintln!("grid: pages {}..{} of {n}", range.start, range.end);
     }

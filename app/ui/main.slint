@@ -202,44 +202,44 @@ export component MainWindow inherits Window {
                         run-command(id) => { root.run-command(id); }
                     }
                     Rectangle {
-                      horizontal-stretch: 1;
-                      VerticalLayout {
-                        search := SearchBar {
-                            visible: root.search-open;
-                            height: root.search-open ? self.preferred-height : 0px;
-                            status: root.search-state == 1 ? @tr("{} results", root.search-count)
-                                : root.search-state == 2 ? @tr("This document has no searchable text") : "";
-                            close => {
-                                root.search-open = false;
-                                keys.focus();
-                                root.search-closed();
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            search := SearchBar {
+                                visible: root.search-open;
+                                height: root.search-open ? self.preferred-height : 0px;
+                                status: root.search-state == 1 ? @tr("{} results", root.search-count)
+                                    : root.search-state == 2 ? @tr("This document has no searchable text") : "";
+                                close => {
+                                    root.search-open = false;
+                                    keys.focus();
+                                    root.search-closed();
+                                }
+                            }
+                            view := DocumentView {
+                                hand: root.tool == "hand";
+                                hand-down => { keys.focus(); }
+                                pointer-down(p, x, y) => {
+                                    keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
+                                    root.pointer-down(p, x, y);
+                                }
+                                if root.mode != "read" && !root.organize-open: ToolStrip {
+                                    x: 12px;
+                                    y: 12px;
+                                    tool <=> root.tool;
+                                    run-command(id) => { root.run-command(id); }
+                                }
                             }
                         }
-                        view := DocumentView {
-                            hand: root.tool == "hand";
-                            hand-down => { keys.focus(); }
-                            pointer-down(p, x, y) => {
-                                keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
-                                root.pointer-down(p, x, y);
-                            }
-                            if root.mode != "read" && !root.organize-open: ToolStrip {
-                                x: 12px;
-                                y: 12px;
-                                tool <=> root.tool;
-                                run-command(id) => { root.run-command(id); }
+                        org := Organize {
+                            visible: root.organize-open;
+                            shown: root.organize-open;
+                            run-command(id) => { root.run-command(id); }
+                            close => { root.organize-open = false; }
+                            grid-open(i) => {
+                                root.organize-open = false;
+                                root.grid-open(i);
                             }
                         }
-                      }
-                      org := Organize {
-                          visible: root.organize-open;
-                          shown: root.organize-open;
-                          run-command(id) => { root.run-command(id); }
-                          close => { root.organize-open = false; }
-                          grid-open(i) => {
-                              root.organize-open = false;
-                              root.grid-open(i);
-                          }
-                      }
                     }
                     // always instantiated: Rust reads the thumbnail list's size from it
                     rpanel := RightPanel {
@@ -293,12 +293,20 @@ export component MainWindow inherits Window {
             query-changed(q) => { root.palette-query-changed(q); }
             run(id) => {
                 palette.close();
-                keys.focus();
+                if root.organize-open {
+                    org.focus-grid();
+                } else {
+                    keys.focus();
+                }
                 root.run-command(id);
             }
             dismiss => {
                 palette.close();
-                keys.focus();
+                if root.organize-open {
+                    org.focus-grid();
+                } else {
+                    keys.focus();
+                }
             }
         }
     }
@@ -306,7 +314,11 @@ export component MainWindow inherits Window {
     property <bool> palette-open: palette.is-open;
     changed palette-open => {
         if !root.palette-open {
-            keys.focus();
+            if root.organize-open {
+                org.focus-grid();
+            } else {
+                keys.focus();
+            }
         }
     }
 

@@ -1,5 +1,18 @@
 use std::collections::BTreeSet;
 
+/// Grid thumbnail width and cell pitch in logical px; keep in step with organize.slint.
+pub const GRID_W: f32 = 160.0;
+pub const GRID_STEP: (f32, f32) = (196.0, 256.0);
+
+/// Page indexes to hold images for: visible rows plus one row each side. `w` is the grid area's own width,
+/// the same value organize.slint derives its column count from.
+pub fn grid_range(scroll_y: f32, w: f32, h: f32, n: u16) -> std::ops::Range<u16> {
+    let cols = ((w / GRID_STEP.0).floor() as usize).max(1);
+    let first = ((scroll_y / GRID_STEP.1).floor() as usize).saturating_sub(1);
+    let last = ((scroll_y + h) / GRID_STEP.1).ceil() as usize + 1;
+    (first * cols).min(n as usize) as u16..(last * cols).min(n as usize) as u16
+}
+
 /// Selected pages in the organize grid (Ctrl/Cmd toggles, Shift selects a range from the anchor).
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Selection {
@@ -36,6 +49,14 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_covers_visible_rows_and_one_more_each_side() {
+        // 4 columns; rows 4 and 5 (pages 17-24) fully visible: y = 4 rows, h = 2 rows
+        let r = grid_range(4.0 * 256.0, 800.0, 2.0 * 256.0, 60);
+        assert_eq!(r, 12..28); // rows 3..=6: visible 4-5 plus one each side
+        assert_eq!(grid_range(1e6, 800.0, 500.0, 60), 60..60);
+    }
 
     #[test]
     fn plain_click_selects_one() {
