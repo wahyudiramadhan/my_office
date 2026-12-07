@@ -27,6 +27,14 @@ export component DocumentView inherits Rectangle {
     in property <bool> over-text;
     // Hand tool: dragging scrolls, no text selection
     in property <bool> hand;
+    // an annotation tool that places or draws: crosshair cursor
+    in property <bool> drawing;
+    // stroke or box being drawn: SVG path commands in content px (viewbox = content size)
+    in property <string> preview-path;
+    in property <color> preview-color;
+    // content px (0,0) relative to this view's top-left (scroll and centring applied)
+    out property <length> origin-x: sv.content-x + max(0px, (sv.visible-width - root.content-width) / 2);
+    out property <length> origin-y: sv.content-y;
     // page index and position in px relative to the page's top-left corner
     callback pointer-down(int, length, length);
     callback pointer-move(int, length, length);
@@ -73,7 +81,8 @@ export component DocumentView inherits Rectangle {
                 visible: p.loaded;
             }
             TouchArea {
-                mouse-cursor: root.over-text && !root.hand ? MouseCursor.text : MouseCursor.default;
+                mouse-cursor: root.drawing ? MouseCursor.crosshair
+                    : root.over-text && !root.hand ? MouseCursor.text : MouseCursor.default;
                 pointer-event(e) => {
                     if root.hand {
                         return;
@@ -95,6 +104,18 @@ export component DocumentView inherits Rectangle {
             width: h.w;
             height: h.h;
             background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : #3584e459;
+        }
+
+        if root.preview-path != "": Path {
+            x: max(0px, (sv.visible-width - root.content-width) / 2);
+            y: 0px;
+            width: root.content-width;
+            height: root.content-height;
+            viewbox-width: root.content-width / 1px;
+            viewbox-height: root.content-height / 1px;
+            commands: root.preview-path;
+            stroke: root.preview-color;
+            stroke-width: 2px;
         }
     }
 

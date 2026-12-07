@@ -12,6 +12,7 @@ import { ToolsPanel } from "toolspanel.slint";
 import { ToolStrip } from "toolstrip.slint";
 import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
+import { AnnotEditorBody, AnnotPopover } from "annotpop.slint";
 
 export { CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -191,7 +192,15 @@ export component MainWindow inherits Window {
     in property <[CommandItem]> tools;
     in-out property <bool> left-open: true;
     in-out property <string> right-panel: "" /* "" | "comments" | "bookmarks" | "pages" | "form" | "layers" | "attachments" */;
-    in-out property <string> tool: "select";
+    in-out property <string> tool: "select"; // "select" | "hand" | "comment" | "highlight" | "pen" | "draw" | "stamp"
+    in-out property <string> markup-style: "highlight"; // "highlight" | "underline" | "strikeout"
+    in-out property <string> draw-shape: "square"; // "square" | "textbox"
+    // indexes into annot_tool::COLORS / STAMPS
+    in-out property <int> markup-color: 0;
+    in-out property <int> ink-color: 4;
+    in-out property <int> stamp-index: 0;
+    in property <string> preview-path <=> view.preview-path;
+    in property <color> preview-color <=> view.preview-color;
     in-out property <bool> organize-open: false;
     in property <[GridItem]> grid <=> org.grid;
     in property <int> selected-count <=> org.selected-count;
@@ -279,6 +288,10 @@ export component MainWindow inherits Window {
             // kept alive while Home shows so the view size and Rust state are not reset
             visible: !root.show-home;
             key-pressed(e) => {
+                if e.text == Key.Escape && root.tool != "select" {
+                    root.tool = "select";
+                    return accept;
+                }
                 if root.shortcut(
                         e.text == Key.PageUp ? "PageUp" : e.text == Key.PageDown ? "PageDown"
                         : e.text == Key.Home ? "Home" : e.text == Key.End ? "End"
@@ -323,6 +336,7 @@ export component MainWindow inherits Window {
                             }
                             view := DocumentView {
                                 hand: root.tool == "hand";
+                                drawing: root.tool == "comment" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp";
                                 hand-down => { keys.focus(); }
                                 pointer-down(p, x, y) => {
                                     keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
@@ -333,6 +347,16 @@ export component MainWindow inherits Window {
                                     y: 12px;
                                     tool <=> root.tool;
                                     run-command(id) => { root.run-command(id); }
+                                }
+                                if root.mode != "read" && !root.organize-open: AnnotPopover {
+                                    x: 12px + 40px + 8px;
+                                    y: 12px;
+                                    tool: root.tool;
+                                    markup-style <=> root.markup-style;
+                                    draw-shape <=> root.draw-shape;
+                                    markup-color <=> root.markup-color;
+                                    ink-color <=> root.ink-color;
+                                    stamp-index <=> root.stamp-index;
                                 }
                             }
                         }
@@ -444,6 +468,34 @@ export component MainWindow inherits Window {
             cancel => {
                 prompt.close();
                 root.refocus();
+            }
+        }
+    }
+
+    property <length> editor-x;
+    property <length> editor-y;
+    property <string> editor-text;
+    callback annot-editor-done(bool /* ok */, string);
+    // x, y: content px of the document view (where the note or text box goes)
+    public function open-annot-editor(x: length, y: length, text: string) {
+        root.editor-x = x;
+        root.editor-y = y;
+        root.editor-text = text;
+        editor.show();
+    }
+    editor := PopupWindow {
+        width: 280px;
+        height: editor-body.preferred-height;
+        x: clamp(view.absolute-position.x + view.origin-x + root.editor-x + 12px, 0px, root.width - self.width);
+        y: clamp(view.absolute-position.y + view.origin-y + root.editor-y, 0px, root.height - self.height);
+        close-policy: no-auto-close;
+        editor-body := AnnotEditorBody {
+            width: parent.width;
+            initial: root.editor-text;
+            done(ok, t) => {
+                editor.close();
+                root.refocus();
+                root.annot-editor-done(ok, t);
             }
         }
     }

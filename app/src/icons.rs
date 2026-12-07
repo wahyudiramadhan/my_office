@@ -21,8 +21,8 @@ pub fn get(name: &str) -> Image {
         "menu", "message-square", "monitor", "moon", "mouse-pointer-2", "move-horizontal",
         "paperclip", "pen-line", "pen", "pencil", "plus", "printer", "rectangle-horizontal",
         "redo-2", "rotate-ccw", "rotate-cw", "save", "scan-text", "scan", "scissors", "scroll-text",
-        "search", "shield", "stamp", "sun-moon", "sun", "tag", "text-cursor-input", "trash",
-        "undo-2", "x", "zoom-in", "zoom-out",
+        "search", "shield", "square", "stamp", "sun-moon", "sun", "tag", "text-cursor-input", "trash",
+        "type", "undo-2", "user", "x", "zoom-in", "zoom-out",
     ];
     Image::load_from_svg_data(svg).unwrap_or_default()
 }

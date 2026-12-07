@@ -9,6 +9,19 @@ use std::{
 pub struct Settings {
     /// "system" | "light" | "dark"
     pub theme: String,
+    /// Written into new annotations; empty in the file means `default_author()`.
+    pub author: String,
+}
+
+/// Desktop: `$USER`, else `$USERNAME`; web, or neither set: "User".
+pub fn default_author() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    for k in ["USER", "USERNAME"] {
+        if let Some(v) = std::env::var(k).ok().filter(|v| !v.trim().is_empty()) {
+            return v;
+        }
+    }
+    "User".into()
 }
 
 /// Missing, corrupt or unknown values fall back to "system".
@@ -16,6 +29,9 @@ fn parse(bytes: Option<&[u8]>) -> Settings {
     let mut s: Settings = bytes.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
     if !matches!(s.theme.as_str(), "light" | "dark") {
         s.theme = "system".into();
+    }
+    if s.author.trim().is_empty() {
+        s.author = default_author();
     }
     s
 }
@@ -82,7 +98,7 @@ mod tests {
     fn save_then_load_round_trips_and_leaves_no_tmp() {
         let d = scratch("rt");
         let f = d.join("sub/settings.json");
-        save_settings(&f, &Settings { theme: "dark".into() }).unwrap();
+        save_settings(&f, &Settings { theme: "dark".into(), ..Default::default() }).unwrap();
         assert_eq!(load_settings(&f).theme, "dark");
         assert!(!d.join("sub/settings.json.tmp").exists());
         let _ = std::fs::remove_dir_all(&d);
@@ -97,6 +113,22 @@ mod tests {
         assert_eq!(load_settings(&d.join("bad.json")).theme, "system");
         std::fs::write(d.join("odd.json"), r#"{"theme":"purple"}"#).unwrap();
         assert_eq!(load_settings(&d.join("odd.json")).theme, "system");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn author_defaults_and_round_trips() {
+        let d = scratch("author");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        std::fs::write(&f, r#"{"theme":"dark"}"#).unwrap();
+        let mut s = load_settings(&f);
+        assert_eq!(s.author, default_author());
+        assert!(!s.author.is_empty());
+        s.author = "Budi".into();
+        save_settings(&f, &s).unwrap();
+        let back = load_settings(&f);
+        assert_eq!((back.author.as_str(), back.theme.as_str()), ("Budi", "dark"));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

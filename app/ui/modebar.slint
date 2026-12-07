@@ -189,7 +189,7 @@ export component ModeBar inherits Rectangle {
         x: 8px;
         y: root.height;
         width: 180px;
-        height: 8px + 28px * 8;
+        height: 8px + 28px * 9;
         Rectangle {
             background: Palette.alternate-background;
             border-radius: 6px;
@@ -201,6 +201,7 @@ export component ModeBar inherits Rectangle {
             MenuItem { text: @tr("Open…"); clicked => { root.run-command("file.open"); } }
             MenuItem { text: @tr("Close"); clicked => { root.run-command("tab.close"); } }
             MenuItem { text: @tr("Home"); clicked => { root.run-command("app.home"); } }
+            MenuItem { text: @tr("Author name…"); clicked => { root.run-command("app.author"); } }
             Rectangle {
                 height: 28px;
                 Text {

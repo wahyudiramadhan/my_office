@@ -57,6 +57,13 @@ pub enum Action {
     SaveAs,
     Undo,
     Redo,
+    AnnotComment,
+    AnnotHighlight,
+    AnnotPen,
+    AnnotDraw,
+    AddComments,
+    AddStamp,
+    Author,
 }
 
 pub struct Command {
@@ -150,6 +157,7 @@ static ALL: &[Command] = &[
     c("annot.highlight", "Highlight", "Comments", "highlighter", None),
     c("annot.pen", "Pen", "Comments", "pen", None),
     c("annot.draw", "Draw", "Comments", "pencil", None),
+    c("app.author", "Author name…", "Comments", "user", None),
     c("app.help", "Help", "Help", "circle-question-mark", None),
 ];
 
@@ -200,6 +208,13 @@ pub fn action(id: &str) -> Option<Action> {
         "file.save-as" => SaveAs,
         "edit.undo" => Undo,
         "edit.redo" => Redo,
+        "annot.comment" => AnnotComment,
+        "annot.highlight" => AnnotHighlight,
+        "annot.pen" => AnnotPen,
+        "annot.draw" => AnnotDraw,
+        "tool.comments" => AddComments,
+        "tool.stamp" => AddStamp,
+        "app.author" => Author,
         _ => return None,
     })
 }
@@ -288,11 +303,13 @@ mod tests {
             "theme.light", "theme.dark", "theme.system", "theme.toggle", "tool.organize",
             "page.rotate-cw", "page.rotate-ccw", "page.delete", "page.insert", "page.extract",
             "page.split", "file.save", "file.save-as", "edit.undo", "edit.redo",
+            "annot.comment", "annot.highlight", "annot.pen", "annot.draw", "tool.comments",
+            "tool.stamp", "app.author",
         ];
         for c in all() {
             assert_eq!(action(c.id).is_some(), active.contains(&c.id), "{}", c.id);
         }
-        for id in ["file.save-as", "edit.undo", "edit.redo"] {
+        for id in ["file.save-as", "edit.undo", "edit.redo", "app.author"] {
             assert!(find(id).is_some(), "{id}");
         }
     }

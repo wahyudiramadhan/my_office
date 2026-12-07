@@ -25,7 +25,7 @@
     };
     // Set from Rust (web::set_unsaved) while any tab has unsaved edits.
     window.myOfficeUnsaved = false;
-    addEventListener("beforeunload", (e) => { if (window.myOfficeUnsaved) e.preventDefault(); });
+    addEventListener("beforeunload", (e) => { if (window.myOfficeUnsaved) { e.preventDefault(); e.returnValue = ""; } });
     // Recent files in IndexedDB (db "my-office", store "recent"). Failures only warn: opening still works.
     window.myOfficeRecent = (() => {
       const KEEP = 10;

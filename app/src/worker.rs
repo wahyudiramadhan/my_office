@@ -1,5 +1,5 @@
 use crate::page_cache::PageKey;
-use pdf_core::{CoreError, DocId, DocInfo, DocStore, EditOp, OutlineItem, RenderedPage, SearchResult, TextRun};
+use pdf_core::{AnnotInfo, CoreError, DocId, DocInfo, DocStore, EditOp, OutlineItem, RenderedPage, SearchResult, TextRun};
 use std::{
     collections::{HashSet, VecDeque},
     path::PathBuf,
@@ -22,6 +22,7 @@ pub enum Request {
     Close(DocId),
     Render(PageKey),
     Outline(DocId),
+    Annots(DocId),
     TextLayer(DocId, u16),
     Search(DocId, String),
     NewBlank,
@@ -40,6 +41,7 @@ pub enum Response {
     Opened(Result<DocInfo, CoreError>, PathBuf),
     Rendered(PageKey, Result<Arc<RenderedPage>, CoreError>),
     Outline(DocId, Result<Vec<OutlineItem>, CoreError>),
+    Annots(DocId, Result<Vec<AnnotInfo>, CoreError>),
     TextLayer(DocId, u16, Result<Arc<Vec<TextRun>>, CoreError>),
     Searched(DocId, String, Result<SearchResult, CoreError>),
     Blank(Result<Vec<u8>, CoreError>),
@@ -169,6 +171,7 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
             Response::Rendered(k, res)
         }
         Request::Outline(id) => Response::Outline(id, store.outline(id)),
+        Request::Annots(id) => Response::Annots(id, store.annotations(id)),
         Request::TextLayer(id, p) => Response::TextLayer(id, p, store.text_layer(id, p).map(Arc::new)),
         Request::NewBlank => Response::Blank(pdf_core::blank_a4_pdf()),
         Request::Search(id, q) => {
@@ -206,6 +209,7 @@ fn panicked(r: &Request) -> Option<Response> {
         Request::Close(_) => return None,
         Request::Render(k) => Response::Rendered(*k, Err(e())),
         Request::Outline(id) => Response::Outline(*id, Err(e())),
+        Request::Annots(id) => Response::Annots(*id, Err(e())),
         Request::TextLayer(id, p) => Response::TextLayer(*id, *p, Err(e())),
         Request::Search(id, q) => Response::Searched(*id, q.clone(), Err(e())),
         Request::NewBlank => Response::Blank(Err(e())),

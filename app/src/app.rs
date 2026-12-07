@@ -1,4 +1,5 @@
 use crate::{
+    annot_tool::{drag_rect, preview_path, thin_points, Pending, Stroke, COLORS, STAMPS},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -15,7 +16,7 @@ use crate::{
     sidebar::{flatten_outline, toggle_row},
     GridItem, HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
-use pdf_core::{DocId, DocInfo, OutlineItem, RenderedPage, Rotation, TextRun};
+use pdf_core::{AnnotInfo, DocId, DocInfo, EditOp, MarkupStyle, NewAnnot, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{
     cell::RefCell,
@@ -88,6 +89,12 @@ pub struct AppState {
     /// (doc, page, anchor run, focus run), within one page.
     selection: Option<(DocId, u16, usize, usize)>,
     dragging: bool,
+    /// Annotations per open document, as the worker last listed them.
+    pub annots: HashMap<DocId, Vec<AnnotInfo>>,
+    /// Drag in progress with Highlight, Pen or Draw.
+    stroke: Option<Stroke>,
+    /// The annotation text editor is open for this (doc, page, what).
+    annot_pending: Option<(DocId, u16, Pending)>,
     /// Bumped when search hits or the selection change; part of `hl_sig`.
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
@@ -167,6 +174,9 @@ impl AppState {
             debug_search: std::env::var("MYOFFICE_DEBUG_SEARCH").ok().filter(|q| !q.is_empty()),
             selection: None,
             dragging: false,
+            annots: HashMap::new(),
+            stroke: None,
+            annot_pending: None,
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
@@ -390,9 +400,10 @@ fn clear_search(st: &mut AppState) {
     st.hl_gen += 1;
 }
 
-/// Drops the text layers, search and selection of a closed document.
+/// Drops the text layers, annotations, search and selection of a closed document.
 pub fn forget_doc(st: &mut AppState, id: DocId) {
     st.text.retain(|k, _| k.0 != id);
+    st.annots.remove(&id);
     if st.search_doc == Some(id) {
         clear_search(st);
     }
@@ -715,6 +726,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 }
                 if let Some(w) = &s.worker {
                     w.send(Request::Outline(info.id));
+                    w.send(Request::Annots(info.id));
                 }
                 // goes through the search bar's own path, so the status logic runs too
                 if let (Some(w), Some(q)) = (&s.worker, s.debug_search.clone()) {
@@ -770,6 +782,16 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 eprintln!("cannot read outline: {e}");
                 return;
             }
+            Response::Annots(id, res) => {
+                match res {
+                    Ok(a) if s.tabs.tabs.iter().any(|t| t.doc.id == id) => {
+                        s.annots.insert(id, a);
+                    }
+                    Ok(_) => {} // closed meanwhile
+                    Err(e) => eprintln!("cannot read annotations: {e}"),
+                }
+                return;
+            }
             Response::TextLayer(id, page, res) => {
                 if !s.tabs.tabs.iter().any(|t| t.doc.id == id) {
                     return; // closed meanwhile
@@ -811,6 +833,10 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     // only an inserted file can ask for a password: the open document's own is kept by the store
                     Err(pdf_core::CoreError::PasswordRequired | pdf_core::CoreError::WrongPassword) => {
                         ui.invoke_show_toast("Encrypted files can't be inserted yet".into());
+                        return;
+                    }
+                    Err(pdf_core::CoreError::InvalidEdit(m)) if m == "no text there" => {
+                        ui.invoke_show_toast("No text there".into());
                         return;
                     }
                     Err(pdf_core::CoreError::InvalidEdit(m)) => {
@@ -926,6 +952,7 @@ fn doc_edited(ui: &MainWindow, s: &mut AppState, info: DocInfo) {
     s.outlines.remove(&id);
     if let Some(w) = &s.worker {
         w.send(Request::Outline(id));
+        w.send(Request::Annots(id));
     }
     if s.search_doc == Some(id) {
         ui.set_search_query("".into());
@@ -1249,6 +1276,104 @@ fn search_query_changed(ui: &MainWindow, st: &Rc<RefCell<AppState>>, q: String) 
     });
 }
 
+/// Sends a new annotation by the Settings author, or says "Please wait…" while an edit is on its way.
+fn add_annot(ui: &MainWindow, st: &RefCell<AppState>, doc: DocId, page: u16, annot: NewAnnot) {
+    let op = EditOp::AddAnnot { page, annot, author: crate::settings::load().author, when_ms: home::now_ms() };
+    if !send_edit(st, Request::Edit(doc, op)) {
+        ui.invoke_show_toast("Please wait…".into());
+    }
+}
+
+fn color_at(i: i32) -> pdf_core::Rgb {
+    COLORS[(i.max(0) as usize).min(COLORS.len() - 1)]
+}
+
+/// Top-left of `page` in content px (before the view's centring).
+fn page_origin(s: &AppState, page: u16) -> (f32, f32) {
+    let Some(t) = s.tabs.active_tab() else { return (0.0, 0.0) };
+    let l = layout_of(t, s.vw, s.vh);
+    l.placed.iter().find(|p| p.index == page).map_or((0.0, 0.0), |p| (p.x, p.y))
+}
+
+/// Pointer down with Comment, Stamp, Pen or Draw (`x`, `y`: page-local px).
+fn annot_down(ui: &MainWindow, st: &RefCell<AppState>, tool: &str, page: i32, x: f32, y: f32) {
+    let Some((doc, i, p)) = page_point(&st.borrow(), page, x, y) else { return };
+    match tool {
+        "comment" => {
+            let o = page_origin(&st.borrow(), i);
+            st.borrow_mut().annot_pending = Some((doc, i, Pending::Note(p)));
+            ui.invoke_open_annot_editor(o.0 + x, o.1 + y, "".into());
+        }
+        "stamp" => {
+            let (label, color) = STAMPS[(ui.get_stamp_index().max(0) as usize).min(STAMPS.len() - 1)];
+            add_annot(ui, st, doc, i, NewAnnot::Stamp { at: p, label: label.into(), color });
+        }
+        _ => st.borrow_mut().stroke = Some(Stroke { doc, page: i, px: vec![(x, y)], pt: vec![p] }),
+    }
+}
+
+/// Adds the pointer to the drag in progress; Pen and Draw also redraw the preview.
+fn stroke_move(ui: &MainWindow, s: &mut AppState, page: i32, x: f32, y: f32) {
+    let Some((_, i, p)) = page_point(s, page, x, y) else { return };
+    let origin = page_origin(s, i);
+    let Some(k) = s.stroke.as_mut().filter(|k| k.page == i) else { return };
+    k.px.push((x, y));
+    k.pt.push(p);
+    let tool = ui.get_tool();
+    if tool == "pen" || tool == "draw" {
+        ui.set_preview_path(preview_path(&k.px, origin, tool == "draw").into());
+        let [r, g, b] = color_at(ui.get_ink_color());
+        ui.set_preview_color(slint::Color::from_rgb_u8(r, g, b));
+    }
+}
+
+/// Pointer up after a drag with Highlight, Pen or Draw: adds the annotation (a click without a drag adds nothing).
+fn annot_up(ui: &MainWindow, st: &Rc<RefCell<AppState>>, k: Stroke) {
+    let (Some(&a), Some(&b)) = (k.pt.first(), k.pt.last()) else { return };
+    match ui.get_tool().as_str() {
+        "highlight" => {
+            {
+                let mut s = st.borrow_mut();
+                s.selection = None;
+                s.hl_gen += 1;
+            }
+            refresh(ui, st);
+            if k.pt.len() > 1 {
+                let style = match ui.get_markup_style().as_str() {
+                    "underline" => MarkupStyle::Underline,
+                    "strikeout" => MarkupStyle::StrikeOut,
+                    _ => MarkupStyle::Highlight,
+                };
+                let color = color_at(ui.get_markup_color());
+                add_annot(ui, st, k.doc, k.page, NewAnnot::Markup { style, from: a, to: b, color });
+            }
+        }
+        "pen" => {
+            let points = thin_points(&k.pt, 1.0);
+            if points.len() > 1 {
+                add_annot(ui, st, k.doc, k.page, NewAnnot::Ink { points, color: color_at(ui.get_ink_color()) });
+            }
+        }
+        "draw" => {
+            let rect = drag_rect(a, b);
+            // pdf-core refuses boxes under 4 pt; a click is not a box
+            if rect.w < 4.0 || rect.h < 4.0 {
+                return;
+            }
+            let color = color_at(ui.get_ink_color());
+            if ui.get_draw_shape() == "textbox" {
+                let o = page_origin(&st.borrow(), k.page);
+                let (pa, pb) = (k.px[0], k.px[k.px.len() - 1]);
+                st.borrow_mut().annot_pending = Some((k.doc, k.page, Pending::FreeText(rect)));
+                ui.invoke_open_annot_editor(o.0 + pa.0.min(pb.0), o.1 + pa.1.max(pb.1), "".into());
+            } else {
+                add_annot(ui, st, k.doc, k.page, NewAnnot::Square { rect, color });
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Page point under the pointer: (doc, page, pt in the unrotated displayed page).
 fn page_point(s: &AppState, page: i32, x: f32, y: f32) -> Option<(DocId, u16, (f32, f32))> {
     let t = s.tabs.active_tab()?;
@@ -1428,6 +1553,25 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             refresh(ui, st);
         }
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
+        AnnotComment => ui.set_tool("comment".into()),
+        AnnotHighlight => ui.set_tool("highlight".into()),
+        AnnotPen => ui.set_tool("pen".into()),
+        AnnotDraw => ui.set_tool("draw".into()),
+        AddStamp => ui.set_tool("stamp".into()),
+        AddComments => {
+            ui.set_tool("comment".into());
+            ui.set_right_panel("comments".into());
+        }
+        Author => ui.invoke_open_prompt("author".into(), "Author name".into(), crate::settings::load().author.into()),
+    }
+}
+
+/// Loads the settings, changes one field and saves them (so theme and author never overwrite each other).
+fn update_settings(f: impl FnOnce(&mut crate::settings::Settings)) {
+    let mut s = crate::settings::load();
+    f(&mut s);
+    if let Err(e) = crate::settings::save(&s) {
+        eprintln!("cannot save settings: {e}");
     }
 }
 
@@ -1516,8 +1660,15 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_grid_open, |ui, st, i| goto_page(&ui, st, i as i64));
     on!(on_pointer_down, |ui, st, page, x, y| {
+        let tool = ui.get_tool();
+        if matches!(tool.as_str(), "comment" | "stamp" | "pen" | "draw") {
+            return annot_down(&ui, st, &tool, page, x, y);
+        }
         {
             let mut s = st.borrow_mut();
+            if tool == "highlight" {
+                s.stroke = page_point(&s, page, x, y).map(|(doc, i, p)| Stroke { doc, page: i, px: vec![(x, y)], pt: vec![p] });
+            }
             let sel = run_under(&s, page, x, y).map(|(d, i, r)| (d, i, r, r));
             s.dragging = true;
             if sel == s.selection {
@@ -1531,10 +1682,13 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_pointer_move, |ui, st, page, x, y| {
         {
             let s = &mut *st.borrow_mut();
+            if s.stroke.is_some() {
+                stroke_move(&ui, s, page, x, y);
+            }
             let hit = run_under(s, page, x, y);
             ui.set_over_text(hit.is_some());
             // the page where the drag started grabs the pointer, so `page` stays that page
-            let (true, Some((d, i, r)), Some(sel)) = (s.dragging, hit, s.selection.as_mut()) else { return };
+            let (true, Some((d, i, r)), Some(sel)) = (s.dragging && matches!(ui.get_tool().as_str(), "select" | "highlight"), hit, s.selection.as_mut()) else { return };
             if (sel.0, sel.1) != (d, i) || sel.3 == r {
                 return;
             }
@@ -1543,7 +1697,27 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         }
         refresh(&ui, st);
     });
-    on!(on_pointer_up, |_ui, st| st.borrow_mut().dragging = false);
+    on!(on_pointer_up, |ui, st| {
+        let stroke = {
+            let mut s = st.borrow_mut();
+            s.dragging = false;
+            s.stroke.take()
+        };
+        ui.set_preview_path("".into());
+        if let Some(k) = stroke {
+            annot_up(&ui, st, k);
+        }
+    });
+    on!(on_annot_editor_done, |ui, st, ok, text| {
+        let pending = st.borrow_mut().annot_pending.take();
+        let (true, Some((doc, page, what))) = (ok && !text.trim().is_empty(), pending) else { return };
+        let text = text.to_string();
+        let annot = match what {
+            Pending::Note(at) => NewAnnot::Note { at, text, color: COLORS[0] },
+            Pending::FreeText(rect) => NewAnnot::FreeText { rect, text, color: color_at(ui.get_ink_color()) },
+        };
+        add_annot(&ui, st, doc, page, annot);
+    });
     on!(on_search_query_changed, |ui, st, q| search_query_changed(&ui, st, q.into()));
     on!(on_search_next, |ui, st| {
         st.borrow_mut().search.next();
@@ -1636,11 +1810,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     ui.set_about_version(env!("CARGO_PKG_VERSION").into());
     ui.set_find_shortcut(crate::commands::shortcut_label("Mod+K", cfg!(target_os = "macos")).into());
     ui.set_theme(crate::settings::load().theme.into());
-    ui.on_theme_changed(|t| {
-        if let Err(e) = crate::settings::save(&crate::settings::Settings { theme: t.into() }) {
-            eprintln!("cannot save settings: {e}");
-        }
-    });
+    ui.on_theme_changed(|t| update_settings(|s| s.theme = t.into()));
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1672,13 +1842,20 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             send(st, Request::NewBlank);
         });
         on!(on_open_recent, |_ui, _st, key| crate::web::recent_open(&key));
-        on!(on_prompt_done, |_ui, st, kind, text| {
-            let id = st.borrow().tabs.active;
-            if let ("save-as", Some(id), Some(name)) = (kind.as_str(), id, crate::save::pdf_file_name(&text)) {
-                send(st, Request::Save { id, path: name.into(), then_close: false });
-            }
-        });
     }
+    on!(on_prompt_done, |_ui, st, kind, text| {
+        if kind == "author" {
+            // empty: the default author on the next load
+            let author = text.trim().to_string();
+            return update_settings(|s| s.author = author);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let ("save-as", Some(id), Some(name)) = (kind.as_str(), st.borrow().tabs.active, crate::save::pdf_file_name(&text)) {
+            send(st, Request::Save { id, path: name.into(), then_close: false });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = st;
+    });
     on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
 

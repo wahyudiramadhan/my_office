@@ -1,3 +1,4 @@
+pub mod annot_tool;
 pub mod app;
 pub mod commands;
 pub mod geometry;
