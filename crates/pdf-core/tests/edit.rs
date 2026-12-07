@@ -131,6 +131,8 @@ fn edit_encrypted_doc_keeps_password_through_undo() {
     let mut s = store();
     let id = s.open(&fixture("encrypted.pdf"), Some("rahasia")).unwrap().id;
     s.edit(id, EditOp::DeletePages { pages: vec![0] }).unwrap();
+    let err = store().open_bytes("x.pdf", s.bytes(id).unwrap().to_vec(), None).unwrap_err();
+    assert!(matches!(err, CoreError::PasswordRequired), "edit dropped encryption: {err:?}");
     assert_eq!(s.undo(id).unwrap().unwrap().page_count, 3);
     assert_eq!(s.redo(id).unwrap().unwrap().page_count, 2);
     assert!(text(&s, id, 0).contains("halaman 2"));
@@ -209,6 +211,8 @@ fn set_path_rekeys_after_save_as() {
     assert!(!s.path_open_as_other(id, &old), "its own path");
     assert!(!s.path_open_as_other(id, &new), "exists but not open");
     assert!(!s.path_open_as_other(id, &dir.join("missing.pdf")));
+    assert!(s.is_path_open(&old) && s.is_path_open(&other));
+    assert!(!s.is_path_open(&new) && !s.is_path_open(&dir.join("missing.pdf")));
     assert!(s.set_path(id, &other).is_err(), "already open as another doc");
     assert_eq!(s.open(&old, None).unwrap().id, id, "a failed set_path changes nothing");
     s.set_path(id, &new).unwrap();

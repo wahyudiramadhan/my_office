@@ -60,11 +60,14 @@ fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), S
         return Err("That file is open in another tab — close it first".into());
     }
     crate::save::atomic_write(path, store.bytes(id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // the file is written, so the save succeeded; a failed rekey only leaves the old path key
+    store.mark_saved(id);
     // Save As: the document now lives at `path` (reopening it must find this tab; split names come from it)
     if store.info(id).map_err(|e| e.to_string())?.path != path {
-        store.set_path(id, path).map_err(|e| e.to_string())?;
+        if let Err(e) = store.set_path(id, path) {
+            eprintln!("save: could not rekey tab to {}: {e}", path.display());
+        }
     }
-    store.mark_saved(id);
     Ok(())
 }
 
@@ -72,6 +75,9 @@ fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), S
 fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, out: &std::path::Path) -> Result<usize, String> {
     let e = |e: CoreError| e.to_string();
     if !split {
+        if store.is_path_open(out) {
+            return Err("That file is open in a tab — close it first".into());
+        }
         crate::save::atomic_write(out, &store.extract(id, pages).map_err(e)?).map_err(|e| e.to_string())?;
         return Ok(1);
     }

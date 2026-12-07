@@ -107,6 +107,7 @@ Untuk **membaca**, ditambah `annotations(page)`, `form_fields()`, `attachments()
 
 - **Simpan incremental belum bisa dipakai.** `pdfium-render` 0.8.37 menyimpan dengan `flags = 0` (tulis penuh), dan handle `FPDF_DOCUMENT` hanya `pub(crate)`, jadi `FPDF_SaveAsCopy(..., FPDF_INCREMENTAL)` tidak bisa dipanggil tanpa mem-patch crate itu. Plan engine memakai **fallback dari risiko 1**: snapshot byte penuh (maks 20 langkah / 256 MiB). Perilaku 2 (byte asli tidak diubah sebelum Save, Save atomik) tetap berlaku. Yang hilang hanya sifat "menambah revisi", yang penting untuk menjaga tanda tangan digital. Ini dikerjakan ulang di plan tanda tangan (patch kecil `pdfium-render` atau kontribusi upstream).
 - **Simpan di wasm gagal** (sudah terbukti di `blank_a4_pdf`). Semua edit di web tetap "Segera" sampai build PDFium wasm diganti.
+- **Extract dan Split dari PDF berpassword menghasilkan file tanpa password.** App menampilkan toast untuk memberi tahu.
 - **`MovePages` ditunda.** Grid Organize di spec layout belum punya drag untuk menyusun ulang halaman.
 - Hasil uji coba Task 1 plan engine (`crates/pdf-core/tests/edit_spike.rs`, build release, desktop):
   - **Simpan penuh lalu buka ulang aman.** Rotasi halaman 0 (90°), jumlah halaman (3), dan teks halaman 2 tetap utuh.

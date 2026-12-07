@@ -98,7 +98,7 @@ export component Organize inherits Rectangle {
             HeaderButton { icon: @image-url("icons/trash.svg"); label: @tr("Delete"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.delete"); } }
             HeaderButton { icon: @image-url("icons/file-input.svg"); label: @tr("Insert"); soon: !root.edit-enabled; clicked => { root.run-command("page.insert"); } }
             HeaderButton { icon: @image-url("icons/file-output.svg"); label: @tr("Extract"); soon: !root.edit-enabled; disabled: root.needs-pages; clicked => { root.run-command("page.extract"); } }
-            // nothing selected: one file per page; else a part starts at each selected page
+            // a part starts at each selected page (nothing selected: the app asks to select them)
             HeaderButton { icon: @image-url("icons/scissors.svg"); label: @tr("Split"); soon: !root.edit-enabled; clicked => { root.run-command("page.split"); } }
             // previous / next selected page: not wired yet (coming soon)
             HeaderButton { icon: @image-url("icons/chevron-left.svg"); label: @tr("Previous selected page"); }
