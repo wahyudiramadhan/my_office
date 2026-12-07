@@ -2,6 +2,7 @@ use crate::{
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
+        scroll_for_page,
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
         PAGE_GAP, PX_PER_PT,
     },
@@ -46,6 +47,8 @@ pub struct AppState {
     scroll_y: f32,
     /// scroll_y set by the last goto_page; see `page_after_scroll`.
     jump_target: Option<f32>,
+    /// Page of the last goto_page; re-anchored when the viewport is resized (a panel appearing re-fits the zoom).
+    jump_page: Option<u16>,
     /// Render scale (×4) last requested; a change starts the debounce.
     last_q: u16,
     debouncing: bool,
@@ -112,6 +115,7 @@ impl AppState {
             vh: 0.0,
             scroll_y: 0.0,
             jump_target: None,
+            jump_page: None,
             last_q: 0,
             debouncing: false,
             anchor: None,
@@ -240,8 +244,13 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     let current = page_after_scroll(prev, st.jump_target, st.scroll_y, &l, st.vh);
     if st.jump_target.is_some_and(|t| (t - st.scroll_y).abs() >= 0.5) {
         st.jump_target = None; // the user scrolled away
+        st.jump_page = None;
     }
     st.tabs.apply(TabAction::SetPage(current));
+    if ui.get_organize_open() {
+        wanted.clear(); // the grid covers the viewer: only its own renders matter
+        missing.clear();
+    }
     // one wanted set for both views: set_wanted replaces it, and the main pages render first
     for k in refresh_thumbs(ui, st, current) {
         if wanted.insert(k) {
@@ -615,6 +624,9 @@ fn refresh_grid(ui: &MainWindow, st: &mut AppState) -> Vec<PageKey> {
             None => missing.push(key),
         }
     }
+    if st.debug && !missing.is_empty() {
+        eprintln!("grid: waiting for pages {:?}", missing.iter().map(|k| k.page).collect::<Vec<_>>());
+    }
     missing
 }
 
@@ -882,9 +894,9 @@ fn goto_page(ui: &MainWindow, st: &Rc<RefCell<AppState>>, page: i64) {
         s.tabs.apply(TabAction::SetPage(p));
         let t = s.tabs.active_tab().expect("checked above");
         let l = layout_of(t, s.vw, s.vh);
-        let y = l.placed.iter().find(|q| q.index == p).map_or(0.0, |q| q.y - PAGE_GAP);
-        s.scroll_y = y.clamp(0.0, (l.content_h - s.vh).max(0.0));
+        s.scroll_y = scroll_for_page(&l, p, s.vh);
         s.jump_target = Some(s.scroll_y);
+        s.jump_page = Some(p);
         ui.set_scroll_y(s.scroll_y);
     }
     refresh(ui, st);
@@ -1048,11 +1060,16 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     }
 
     on!(on_viewport_changed, |ui, st, y, vw, vh| {
-        {
+        let rejump = {
             let mut s = st.borrow_mut();
+            let resized = (s.vw, s.vh) != (vw, vh);
             (s.scroll_y, s.vw, s.vh) = (y, vw, vh);
+            s.jump_page.filter(|_| resized)
+        };
+        match rejump {
+            Some(p) => goto_page(&ui, st, p as i64),
+            None => refresh(&ui, st),
         }
-        refresh(&ui, st);
     });
     on!(on_zoom_in, |ui, st| act(&ui, st, |s| current_zoom(s).map(|z| TabAction::SetZoom(next_zoom(z, 1))), true));
     on!(on_zoom_out, |ui, st| act(&ui, st, |s| current_zoom(s).map(|z| TabAction::SetZoom(next_zoom(z, -1))), true));

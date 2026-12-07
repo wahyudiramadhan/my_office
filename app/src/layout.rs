@@ -114,6 +114,12 @@ pub fn page_after_scroll(prev: u16, jump_target: Option<f32>, scroll_y: f32, l: 
     }
 }
 
+/// Scroll offset that puts the top of `page` at the top of the viewport, clamped to the content.
+pub fn scroll_for_page(l: &Layout, page: u16, viewport_h: f32) -> f32 {
+    let y = l.placed.iter().find(|q| q.index == page).map_or(0.0, |q| q.y - PAGE_GAP);
+    y.clamp(0.0, (l.content_h - viewport_h).max(0.0))
+}
+
 /// Unclamped target of PageDown (`dir` 1) / PageUp (-1): a whole row in TwoPage mode.
 pub fn step_page(page: u16, mode: ViewMode, dir: i8) -> i64 {
     let (row_start, step) = if mode == ViewMode::TwoPage { (page - page % 2, 2) } else { (page, 1) };
@@ -177,6 +183,17 @@ mod tests {
         assert!(near(l.placed[0].y, 16.0) && near(l.placed[0].h, h()));
         assert!(near(l.placed[1].y, 16.0 + h() + 16.0));
         assert!(near(l.content_h, 16.0 + 3.0 * (h() + 16.0)));
+    }
+
+    #[test]
+    fn scroll_for_page_follows_the_layout_it_is_given() {
+        // the same page sits at different offsets after a re-fit, so a jump has to be recomputed
+        let wide = compute_layout(&[A4; 40], ViewMode::Continuous, 1.2, Rotation::R0, 0);
+        let narrow = compute_layout(&[A4; 40], ViewMode::Continuous, 0.84, Rotation::R0, 0);
+        let (a, b) = (scroll_for_page(&wide, 21, 700.0), scroll_for_page(&narrow, 21, 700.0));
+        assert!(a > b && b > 0.0);
+        assert!(near(scroll_for_page(&narrow, 999, 700.0), 0.0)); // unknown page
+        assert!(near(scroll_for_page(&narrow, 39, 1500.0), narrow.content_h - 1500.0)); // clamped to the end
     }
 
     #[test]
