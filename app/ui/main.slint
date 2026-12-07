@@ -189,6 +189,7 @@ export component MainWindow inherits Window {
     callback palette-query-changed(string);
     // Rust fills palette-items for the empty query before calling this
     public function open-palette() {
+        root.palette-handled = false;
         palette.show();
         root.palette-tick += 1;
     }
@@ -436,11 +437,13 @@ export component MainWindow inherits Window {
             open-tick: root.palette-tick;
             query-changed(q) => { root.palette-query-changed(q); }
             run(id) => {
+                root.palette-handled = true;
                 palette.close();
                 root.refocus();
                 root.run-command(id);
             }
             dismiss => {
+                root.palette-handled = true;
                 palette.close();
                 root.refocus();
             }
@@ -448,8 +451,11 @@ export component MainWindow inherits Window {
     }
 
     property <bool> palette-open: palette.is-open;
+    // run/dismiss already set focus; this deferred handler only covers click-outside. Refocusing here after a
+    // command moved focus (Search text) stole it, and on the web it can run nested inside Slint's input helper and panic.
+    property <bool> palette-handled;
     changed palette-open => {
-        if !root.palette-open {
+        if !root.palette-open && !root.palette-handled {
             root.refocus();
         }
     }

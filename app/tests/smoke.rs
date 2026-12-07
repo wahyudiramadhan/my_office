@@ -87,3 +87,35 @@ fn open_recent_reports_key() {
     w.invoke_open_recent("k1".into());
     assert_eq!(*got.borrow(), "k1");
 }
+
+/// Palette → "Search text" with Return: the search box keeps keyboard focus (the palette's deferred
+/// close handler used to refocus the page after `open-search`, which on the web also re-entered Slint's input helper).
+#[test]
+fn palette_search_text_keeps_focus_in_search_box() {
+    use slint::platform::WindowEvent;
+    use slint::{ComponentHandle, ModelRc, VecModel};
+    i_slint_backend_testing::init_no_event_loop();
+    let w = my_office::MainWindow::new().unwrap();
+    w.set_show_home(false);
+    slint::platform::update_timers_and_animations();
+    let item = my_office::CommandItem { id: "search.text".into(), title: "Search text".into(), enabled: true, ..Default::default() };
+    w.set_palette_items(ModelRc::new(VecModel::from(vec![item])));
+    let weak = w.as_weak();
+    w.on_run_command(move |id| {
+        if id == "search.text" {
+            weak.unwrap().invoke_open_search();
+        }
+    });
+    w.invoke_open_palette();
+    slint::platform::update_timers_and_animations();
+    let key = |t: &str| {
+        let t = slint::SharedString::from(t);
+        w.window().dispatch_event(WindowEvent::KeyPressed { text: t.clone() });
+        w.window().dispatch_event(WindowEvent::KeyReleased { text: t });
+    };
+    key("\n"); // Return runs the highlighted command
+    slint::platform::update_timers_and_animations(); // the palette's `changed` close handler
+    assert!(w.get_search_open());
+    key("x");
+    assert_eq!(w.get_search_query(), "x");
+}
