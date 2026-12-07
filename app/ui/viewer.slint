@@ -104,7 +104,6 @@ export component Toolbar inherits Rectangle {
     callback zoom-set(string /* "1.25" | "width" | "page" */);
     callback rotate();
     callback mode-set(string /* "single" | "continuous" | "two-page" */);
-    callback go-home();
     in-out property <string> theme: "system"; // "system" | "light" | "dark"
 
     property <[string]> zoom-values: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4", "width", "page"];
@@ -116,11 +115,6 @@ export component Toolbar inherits Rectangle {
         padding: 4px;
         spacing: 4px;
         alignment: start;
-        Button {
-            text: "⌂";
-            accessible-label: @tr("Home");
-            clicked => { root.go-home(); }
-        }
         Button {
             text: "−";
             accessible-label: @tr("Zoom out");

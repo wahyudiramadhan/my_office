@@ -4,8 +4,9 @@ import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
 import { Home, RecentRow } from "home.slint";
 import { CommandItem } from "commands.slint";
 import { Toast } from "toast.slint";
+import { TabRow, TopBar } from "topbar.slint";
 
-export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, ThumbItem }
+export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
@@ -79,72 +80,95 @@ export component MainWindow inherits Window {
     callback recent-query-changed(string);
     callback go-home();
     callback run-command(string /* command id */);
+    in property <[TabRow]> tabs;
+    in property <int> active-tab: -1; // DocId.0, -1 = none
+    callback activate-tab(int);
+    callback close-tab(int);
+    // flips the scheme that is currently shown (so "system" becomes its opposite)
+    public function toggle-theme() {
+        root.theme = Palette.color-scheme == ColorScheme.dark ? "light" : "dark";
+    }
     public function show-toast(m: string) { toast.show(m); }
     go-home => { root.show-home = true; }
     property <bool> has-doc: root.page-count > 0;
 
-    if root.show-home: Home {
-        recent: root.recent;
-        query <=> root.recent-query;
-        engine-ready: root.engine-ready;
-        engine-status: root.engine-status;
-        has-doc: root.has-doc;
-        new-pdf => { root.new-pdf(); }
-        open-clicked => { root.open-clicked(); }
-        open-recent(k) => { root.open-recent(k); }
-        query-changed(q) => { root.recent-query-changed(q); }
-        show-viewer => { root.show-home = false; }
+    // declared before the bar so the bar's tooltip draws above it
+    content := Rectangle {
+        y: topbar.height;
+        height: root.height - topbar.height;
+        if root.show-home: Home {
+            recent: root.recent;
+            query <=> root.recent-query;
+            engine-ready: root.engine-ready;
+            engine-status: root.engine-status;
+            has-doc: root.has-doc;
+            new-pdf => { root.new-pdf(); }
+            open-clicked => { root.open-clicked(); }
+            open-recent(k) => { root.open-recent(k); }
+            query-changed(q) => { root.recent-query-changed(q); }
+            show-viewer => { root.show-home = false; }
+        }
+
+        keys := FocusScope {
+            // kept alive while Home shows so the view size and Rust state are not reset
+            visible: !root.show-home;
+            key-pressed(e) => {
+                if root.shortcut(
+                        e.text == Key.PageUp ? "PageUp" : e.text == Key.PageDown ? "PageDown"
+                        : e.text == Key.Home ? "Home" : e.text == Key.End ? "End"
+                        : e.text == Key.Tab ? "\u{9}" : e.text,
+                        e.modifiers.control || e.modifiers.meta, e.modifiers.shift) {
+                    return accept;
+                }
+                reject
+            }
+            VerticalLayout {
+                toolbar := Toolbar { }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    sidebar := Sidebar {
+                        width: 152px;
+                    }
+                    VerticalLayout {
+                        search := SearchBar {
+                            visible: root.search-open;
+                            height: root.search-open ? self.preferred-height : 0px;
+                            status: root.search-state == 1 ? @tr("{} results", root.search-count)
+                                : root.search-state == 2 ? @tr("This document has no searchable text") : "";
+                            close => {
+                                root.search-open = false;
+                                keys.focus();
+                                root.search-closed();
+                            }
+                        }
+                        view := DocumentView {
+                            pointer-down(p, x, y) => {
+                                keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
+                                root.pointer-down(p, x, y);
+                            }
+                        }
+                    }
+                }
+                status := StatusBar {
+                    goto-page(n) => {
+                        root.goto-page(n);
+                        keys.focus();
+                    }
+                }
+            }
+        }
     }
 
-    keys := FocusScope {
-        // kept alive while Home shows so the view size and Rust state are not reset
-        visible: !root.show-home;
-        key-pressed(e) => {
-            if root.shortcut(
-                    e.text == Key.PageUp ? "PageUp" : e.text == Key.PageDown ? "PageDown"
-                    : e.text == Key.Home ? "Home" : e.text == Key.End ? "End"
-                    : e.text == Key.Tab ? "\u{9}" : e.text,
-                    e.modifiers.control || e.modifiers.meta, e.modifiers.shift) {
-                return accept;
-            }
-            reject
-        }
-        VerticalLayout {
-            toolbar := Toolbar {
-                go-home => { root.go-home(); }
-            }
-            HorizontalLayout {
-                vertical-stretch: 1;
-                sidebar := Sidebar {
-                    width: 152px;
-                }
-                VerticalLayout {
-                    search := SearchBar {
-                        visible: root.search-open;
-                        height: root.search-open ? self.preferred-height : 0px;
-                        status: root.search-state == 1 ? @tr("{} results", root.search-count)
-                            : root.search-state == 2 ? @tr("This document has no searchable text") : "";
-                        close => {
-                            root.search-open = false;
-                            keys.focus();
-                            root.search-closed();
-                        }
-                    }
-                    view := DocumentView {
-                        pointer-down(p, x, y) => {
-                            keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
-                            root.pointer-down(p, x, y);
-                        }
-                    }
-                }
-            }
-            status := StatusBar {
-                goto-page(n) => {
-                    root.goto-page(n);
-                    keys.focus();
-                }
-            }
-        }
+    topbar := TopBar {
+        height: 36px;
+        tabs: root.tabs;
+        active-tab: root.active-tab;
+        show-home: root.show-home;
+        go-home => { root.go-home(); }
+        open-clicked => { root.open-clicked(); }
+        activate-tab(id) => { root.activate-tab(id); }
+        close-tab(id) => { root.close-tab(id); }
+        run-command(id) => { root.run-command(id); }
     }
 
     toast := Toast {

@@ -11,7 +11,7 @@ use crate::{
     tabs::{Tab, TabAction, Tabs},
     worker::{Request, Response, Worker},
     sidebar::{flatten_outline, toggle_row},
-    HighlightRect, MainWindow, OutlineRow, PageItem, ThumbItem,
+    HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
 use pdf_core::{DocId, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
@@ -341,21 +341,63 @@ pub fn forget_doc(st: &mut AppState, id: DocId) {
     }
 }
 
-/// Closes every open document except `keep` (one document at a time).
-fn close_other_docs(st: &mut AppState, keep: DocId) -> bool {
-    let others: Vec<DocId> = st.tabs.tabs.iter().map(|t| t.doc.id).filter(|&id| id != keep).collect();
-    let closed = !others.is_empty();
-    for id in others {
-        if let Some(id) = st.tabs.apply(TabAction::Close(id)) {
-            if let Some(w) = &st.worker {
+/// Search belongs to one document: drops it (and the search bar) unless it is for `keep`.
+fn drop_foreign_search(ui: &MainWindow, st: &mut AppState, keep: DocId) {
+    if st.search_doc.is_some_and(|d| d != keep) {
+        clear_search(st);
+        // these setters don't fire Rust callbacks
+        ui.set_search_query("".into());
+        ui.set_search_open(false);
+        update_search_status(ui, st);
+    }
+}
+
+fn refresh_tabs(ui: &MainWindow, st: &AppState) {
+    let rows: Vec<TabRow> = st
+        .tabs
+        .tabs
+        .iter()
+        .map(|t| {
+            let name = t.doc.path.file_name().map(|n| n.to_string_lossy().into_owned());
+            TabRow {
+                id: t.doc.id.0 as i32,
+                name: name.or_else(|| t.doc.title.clone()).unwrap_or_default().into(),
+                path: t.doc.path.display().to_string().into(),
+                dirty: false,
+            }
+        })
+        .collect();
+    ui.set_tabs(ModelRc::new(VecModel::from(rows)));
+    ui.set_active_tab(st.tabs.active.map_or(-1, |d| d.0 as i32));
+}
+
+/// Applies a tab action that changes which document shows (activate, next, close) and brings the view along.
+fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
+    let (before, page) = {
+        let mut s = st.borrow_mut();
+        let before = s.tabs.active;
+        if let Some(id) = s.tabs.apply(a) {
+            if let Some(w) = &s.worker {
                 w.send(Request::Close(id));
             }
-            st.cache.drop_doc(id);
-            st.outlines.remove(&id);
-            forget_doc(st, id);
+            s.cache.drop_doc(id);
+            s.outlines.remove(&id);
+            forget_doc(&mut s, id);
+        }
+        (before, s.tabs.active_tab().map(|t| (t.doc.id, t.page)))
+    };
+    match page {
+        None => ui.set_show_home(true),
+        Some((id, p)) => {
+            let changed = before != Some(id);
+            drop_foreign_search(ui, &mut st.borrow_mut(), id);
+            if changed {
+                goto_page(ui, st, p as i64);
+            }
         }
     }
-    closed
+    refresh_tabs(ui, &st.borrow());
+    refresh(ui, st);
 }
 
 /// Recent files from the desktop store.
@@ -502,12 +544,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
         let mut s = st.borrow_mut();
         match r {
             Response::Opened(Ok(info), _path) => {
-                if close_other_docs(&mut s, info.id) {
-                    // the search bar belongs to the closed doc; these setters don't fire Rust callbacks
-                    ui.set_search_query("".into());
-                    ui.set_search_open(false);
-                    update_search_status(ui, &s);
-                }
+                drop_foreign_search(ui, &mut s, info.id);
                 #[cfg(target_arch = "wasm32")]
                 if let Some((name, bytes)) = s.pending_bytes.take_if(|(n, _)| _path == std::path::Path::new(n)) {
                     recent_put(&name, &bytes);
@@ -529,6 +566,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     ui.set_search_open(true);
                 }
                 s.tabs.apply(TabAction::Open(info));
+                refresh_tabs(ui, &s);
                 s.scroll_y = 0.0;
                 ui.set_scroll_y(0.0);
                 ui.set_show_home(false);
@@ -833,7 +871,18 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         ThemeDark => ui.set_theme("dark".into()),
         ThemeSystem => ui.set_theme("system".into()),
         // UI for these arrives in later tasks.
-        CloseTab | NextTab | Palette | Organize | Info | ThemeToggle => toast(find(id).map_or(id, |c| c.title)),
+        CloseTab => {
+            let id = st.borrow().tabs.active;
+            if let Some(id) = id {
+                switch_tab(ui, st, TabAction::Close(id));
+            }
+        }
+        NextTab => {
+            switch_tab(ui, st, TabAction::NextTab);
+            ui.set_show_home(st.borrow().tabs.active.is_none());
+        }
+        ThemeToggle => ui.invoke_toggle_theme(),
+        Palette | Organize | Info => toast(find(id).map_or(id, |c| c.title)),
     }
 }
 
@@ -941,6 +990,12 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         ui.set_search_query("".into());
         search_query_changed(&ui, st, String::new());
     });
+    on!(on_activate_tab, |ui, st, id| {
+        switch_tab(&ui, st, TabAction::Activate(DocId(id as u64)));
+        ui.set_show_home(false);
+    });
+    // closing the last tab shows Home (in switch_tab); closing one from Home stays on Home
+    on!(on_close_tab, |ui, st, id| switch_tab(&ui, st, TabAction::Close(DocId(id as u64))));
     on!(on_run_command, |ui, st, id| run_command(&ui, st, &id));
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         let sc = resolve(&key, ctrl, shift);
@@ -965,7 +1020,8 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::PageLast) => "page.last",
             Some(Shortcut::Find) => "search.text",
             Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
-            // CloseTab/NextTab arrive with Task 11.
+            Some(Shortcut::CloseTab) => "tab.close",
+            Some(Shortcut::NextTab) => "tab.next",
             _ => return false,
         };
         run_command(&ui, st, id);

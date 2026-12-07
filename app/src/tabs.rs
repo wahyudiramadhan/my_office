@@ -148,6 +148,13 @@ mod tests {
     }
 
     #[test]
+    fn closing_an_inactive_tab_keeps_the_active_one() {
+        let mut t = three();
+        assert_eq!(t.apply(TabAction::Close(DocId(1))), Some(DocId(1)));
+        assert_eq!((t.tabs.len(), t.active), (2, Some(DocId(3))));
+    }
+
+    #[test]
     fn set_zoom_clamps_and_sets_fit_none() {
         let mut t = three();
         t.apply(TabAction::SetZoom(99.0));
