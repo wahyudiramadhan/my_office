@@ -87,3 +87,35 @@ fn render_after_source_deleted_still_works() {
     std::fs::remove_file(&p).unwrap();
     assert!(s.render_page(id, 0, 1.0, Rotation::R0).is_ok());
 }
+
+fn dark_centroid(r: &pdf_core::RenderedPage) -> (f64, f64) {
+    let (mut sx, mut sy, mut n) = (0f64, 0f64, 0f64);
+    for (i, p) in r.rgba.chunks_exact(4).enumerate() {
+        if p[0] < 128 {
+            sx += (i as u32 % r.width) as f64;
+            sy += (i as u32 / r.width) as f64;
+            n += 1.0;
+        }
+    }
+    assert!(n > 0.0);
+    (sx / n / r.width as f64, sy / n / r.height as f64)
+}
+
+#[test]
+fn render_rotation_moves_content_clockwise() {
+    let (s, id) = open_hello();
+    // Text sits near the top-left; clockwise rotation walks it TL -> TR -> BR -> BL.
+    let expect = [
+        (Rotation::R0, (true, true)),
+        (Rotation::R90, (false, true)),
+        (Rotation::R180, (false, false)),
+        (Rotation::R270, (true, false)),
+    ];
+    for (rot, (left, top)) in expect {
+        let r = s.render_page(id, 0, 1.0, rot).unwrap();
+        assert!(r.rgba.chunks_exact(4).all(|p| p[3] == 255), "{rot:?} not opaque");
+        let (cx, cy) = dark_centroid(&r);
+        assert_eq!(cx < 0.5, left, "{rot:?} cx={cx}");
+        assert_eq!(cy < 0.5, top, "{rot:?} cy={cy}");
+    }
+}
