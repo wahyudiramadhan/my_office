@@ -31,6 +31,7 @@ export component DocumentView inherits Rectangle {
     callback pointer-down(int, length, length);
     callback pointer-move(int, length, length);
     callback pointer-up();
+    callback hand-down();
     in property <length> content-width;
     in property <length> content-height;
     in-out property <length> scroll-y;
@@ -99,11 +100,15 @@ export component DocumentView inherits Rectangle {
 
     // above the pages so its coordinates stay fixed while the content scrolls
     if root.hand: TouchArea {
+        // leave the scrollbar gutters uncovered
+        width: sv.visible-width;
+        height: sv.visible-height;
         property <length> start-x;
         property <length> start-y;
         mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
+                root.hand-down();
                 self.start-x = sv.content-x - self.mouse-x;
                 self.start-y = sv.content-y - self.mouse-y;
             }

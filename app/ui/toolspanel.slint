@@ -50,7 +50,7 @@ component ToolRow inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
     ComingSoonTip {
         x: parent.width - self.width - 8px;
-        y: parent.height - 4px;
+        y: (parent.height - self.height) / 2;
         z: 10;
         shown: !root.item.enabled && ta.has-hover;
     }

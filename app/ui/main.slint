@@ -181,6 +181,7 @@ export component MainWindow inherits Window {
                         }
                         view := DocumentView {
                             hand: root.tool == "hand";
+                            hand-down => { keys.focus(); }
                             pointer-down(p, x, y) => {
                                 keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
                                 root.pointer-down(p, x, y);
