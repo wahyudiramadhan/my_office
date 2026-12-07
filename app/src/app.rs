@@ -814,6 +814,7 @@ fn show_hit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
                     let y = q.y + r.y * PX_PER_PT * zoom_of(t, s.vw, s.vh) - s.vh / 3.0;
                     s.scroll_y = y.clamp(0.0, (l.content_h - s.vh).max(0.0));
                     s.jump_target = Some(s.scroll_y);
+                    s.jump_page = None; // a search jump replaces the page jump
                     ui.set_scroll_y(s.scroll_y);
                 }
             }
