@@ -78,14 +78,14 @@
   </script>
   <script type="module">
     // PDFium loads after the UI is up (it is the large download).
-    addEventListener("TrunkApplicationStarted", async () => {
+    addEventListener("TrunkApplicationStarted", async (ev) => {
       const app = window.wasmBindings;
       try { app.start(); } catch (e) { if (!String(e).includes("control flow")) throw e; }
       const fit = () => app.resize(innerWidth, innerHeight);
       fit();
       addEventListener("resize", fit);
       const pdfium = await PDFiumModule();
-      if (!app.initialize_pdfium_render(pdfium, app, false)) throw new Error("PDFium binding failed");
+      if (!app.initialize_pdfium_render(pdfium, ev.detail.wasm, false)) throw new Error("PDFium binding failed");
       app.pdfium_ready();
       myOfficeRecent.publish();
       console.log(`pdfium ready in ${Math.round(performance.now() - t0)} ms`);
