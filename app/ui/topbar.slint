@@ -26,6 +26,7 @@ export component TopBar inherits Rectangle {
     in property <[TabRow]> tabs;
     in property <int> active-tab: -1;
     in property <bool> show-home;
+    in property <bool> dark;
     callback go-home();
     callback open-clicked();
     callback activate-tab(int);
@@ -116,7 +117,7 @@ export component TopBar inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         IconButton { icon: @image-url("icons/circle-question-mark.svg"); label: @tr("Help"); clicked => { root.run-command("app.help"); } }
         IconButton {
-            icon: Palette.color-scheme == ColorScheme.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
+            icon: root.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
             label: @tr("Toggle theme");
             clicked => { root.run-command("theme.toggle"); }
         }

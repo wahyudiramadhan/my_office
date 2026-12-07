@@ -85,8 +85,10 @@ export component MainWindow inherits Window {
     callback activate-tab(int);
     callback close-tab(int);
     // flips the scheme that is currently shown (so "system" becomes its opposite)
+    // judged from the rendered background: color-scheme reads back as unknown for "system"
+    property <bool> dark: Palette.background.to-hsv().value < 0.5;
     public function toggle-theme() {
-        root.theme = Palette.color-scheme == ColorScheme.dark ? "light" : "dark";
+        root.theme = root.dark ? "light" : "dark";
     }
     public function show-toast(m: string) { toast.show(m); }
     go-home => { root.show-home = true; }
@@ -173,6 +175,7 @@ export component MainWindow inherits Window {
         tabs: root.tabs;
         active-tab: root.active-tab;
         show-home: root.show-home;
+        dark: root.dark;
         go-home => { root.go-home(); }
         open-clicked => { root.open-clicked(); }
         activate-tab(id) => { root.activate-tab(id); }
