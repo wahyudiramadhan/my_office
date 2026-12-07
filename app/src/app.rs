@@ -342,8 +342,9 @@ pub fn forget_doc(st: &mut AppState, id: DocId) {
 }
 
 /// Closes every open document except `keep` (one document at a time).
-fn close_other_docs(st: &mut AppState, keep: DocId) {
+fn close_other_docs(st: &mut AppState, keep: DocId) -> bool {
     let others: Vec<DocId> = st.tabs.tabs.iter().map(|t| t.doc.id).filter(|&id| id != keep).collect();
+    let closed = !others.is_empty();
     for id in others {
         if let Some(id) = st.tabs.apply(TabAction::Close(id)) {
             if let Some(w) = &st.worker {
@@ -354,6 +355,7 @@ fn close_other_docs(st: &mut AppState, keep: DocId) {
             forget_doc(st, id);
         }
     }
+    closed
 }
 
 /// Recent files from the desktop store.
@@ -500,7 +502,12 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
         let mut s = st.borrow_mut();
         match r {
             Response::Opened(Ok(info), _path) => {
-                close_other_docs(&mut s, info.id);
+                if close_other_docs(&mut s, info.id) {
+                    // the search bar belongs to the closed doc; these setters don't fire Rust callbacks
+                    ui.set_search_query("".into());
+                    ui.set_search_open(false);
+                    update_search_status(ui, &s);
+                }
                 #[cfg(target_arch = "wasm32")]
                 if let Some((name, bytes)) = s.pending_bytes.take_if(|(n, _)| _path == std::path::Path::new(n)) {
                     recent_put(&name, &bytes);
@@ -895,8 +902,14 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         if resolve(&key, ctrl, shift) == Some(Shortcut::Open) {
+            if !ui.get_engine_ready() {
+                return false;
+            }
             ui.invoke_open_clicked();
             return true;
+        }
+        if ui.get_show_home() {
+            return false;
         }
         let Some((p, n)) = current_page(st) else { return false };
         let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);

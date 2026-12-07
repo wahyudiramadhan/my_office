@@ -65,7 +65,7 @@ pub fn untitled_name(existing: &[&str]) -> String {
 
 pub fn rows(entries: &[Entry], query: &str, now_ms: i64, tz_offset_s: i32) -> Vec<crate::RecentRow> {
     let mut hits = filter(entries, query);
-    hits.sort_by(|a, b| b.opened_at_ms.cmp(&a.opened_at_ms));
+    hits.sort_by_key(|e| std::cmp::Reverse(e.opened_at_ms));
     let row = |kind, name: &str| crate::RecentRow { kind, name: name.into(), ..Default::default() };
     if hits.is_empty() {
         return vec![row(2, if query.is_empty() { "No recent files" } else { "No files match" })];

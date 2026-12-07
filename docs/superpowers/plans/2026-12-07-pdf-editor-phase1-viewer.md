@@ -443,7 +443,7 @@ Fixture (di-commit, dibuat oleh `regenerate_fixtures` + `qpdf`):
 
 **Interfaces:**
 - Consumes: semua sebelumnya.
-- Produces: `MainWindow` dengan `in property <[RecentRow]> recent; in property <[TabRow]> tabs; in property <int> active-tab;` callback `open-clicked()`, `open-recent(int)`, `activate-tab(int)`, `close-tab(int)`, `password-submitted(string)`, `password-cancelled()`; `PasswordDialog` (`in property <string> file-name; in property <bool> wrong;`); `Toast` (`in property <string> message;` hilang setelah 4 dtk).
+- Produces (`open-clicked()`, `open-recent(int)`, `recent` sudah ada dari 11a): `MainWindow` dengan `in property <[TabRow]> tabs; in property <int> active-tab;` callback `activate-tab(int)`, `close-tab(int)`, `password-submitted(string)`, `password-cancelled()`; `PasswordDialog` (`in property <string> file-name; in property <bool> wrong;`); `Toast` (`in property <string> message;` hilang setelah 4 dtk).
 
 - [ ] **Step 1:** Drag-and-drop: `slint::winit_030::WinitWindowAccessor::on_winit_window_event` menangkap `WindowEvent::DroppedFile(path)`; non-`.pdf` → toast; beberapa file → tab masing-masing. Argumen CLI dan file yang dibuka OS lewat "Open with" juga lewat jalur yang sama.
 - [ ] **Step 2:** TabBar: nama file, tombol tutup (`accessible-label`), Ctrl/Cmd+W, Ctrl+Tab; tutup tab → `Request::Close` + `PageCache::drop_doc`.
