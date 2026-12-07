@@ -1,7 +1,60 @@
+import { DocumentView, PageItem, StatusBar, Toolbar } from "viewer.slint";
+
+export { PageItem }
+
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
     out property <string> app-title: "My Office — PDF";
     title: app-title;
     min-width: 800px;
     min-height: 600px;
+
+    in property <[PageItem]> pages <=> view.pages;
+    in property <length> content-width <=> view.content-width;
+    in property <length> content-height <=> view.content-height;
+    in-out property <length> scroll-y <=> view.scroll-y;
+    out property <length> view-width <=> view.visible-width;
+    out property <length> view-height <=> view.visible-height;
+    in property <int> page <=> status.page;
+    in property <int> page-count <=> status.page-count;
+    in property <int> zoom-percent <=> status.zoom-percent;
+
+    callback viewport-changed <=> view.viewport-changed;
+    callback zoom-in <=> toolbar.zoom-in;
+    callback zoom-out <=> toolbar.zoom-out;
+    callback zoom-set <=> toolbar.zoom-set;
+    callback rotate <=> toolbar.rotate;
+    callback mode-set <=> toolbar.mode-set;
+    callback goto-page(int);
+    // (key, ctrl-or-meta, shift) -> handled; key uses the names shortcuts::resolve expects.
+    callback shortcut(string, bool, bool) -> bool;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.shortcut(
+                    e.text == Key.PageUp ? "PageUp" : e.text == Key.PageDown ? "PageDown"
+                    : e.text == Key.Home ? "Home" : e.text == Key.End ? "End"
+                    : e.text == Key.Tab ? "\u{9}" : e.text,
+                    e.modifiers.control || e.modifiers.meta, e.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            toolbar := Toolbar { }
+            view := DocumentView {
+                vertical-stretch: 1;
+            }
+            status := StatusBar {
+                goto-page(n) => {
+                    root.goto-page(n);
+                    keys.focus();
+                }
+            }
+        }
+    }
+
+    init => {
+        keys.focus();
+    }
 }

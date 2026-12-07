@@ -1,0 +1,139 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct PageItem {
+    index: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    image: image,
+    loaded: bool,
+}
+
+export component DocumentView inherits Rectangle {
+    in property <[PageItem]> pages;
+    in property <length> content-width;
+    in property <length> content-height;
+    in-out property <length> scroll-y;
+    out property <length> visible-width <=> sv.visible-width;
+    out property <length> visible-height <=> sv.visible-height;
+    callback viewport-changed(length /* scroll-y */, length /* w */, length /* h */);
+
+    background: #6b6b6b;
+
+    sv := ScrollView {
+        content-width: max(root.content-width, self.visible-width);
+        content-height: root.content-height;
+        // ScrollView's content-y is negative scroll; keep it and scroll-y in step both ways.
+        changed content-y => {
+            root.scroll-y = -self.content-y;
+        }
+        changed visible-width => {
+            root.viewport-changed(root.scroll-y, self.visible-width, self.visible-height);
+        }
+        changed visible-height => {
+            root.viewport-changed(root.scroll-y, self.visible-width, self.visible-height);
+        }
+
+        for p in root.pages: Rectangle {
+            x: p.x + max(0px, (sv.visible-width - root.content-width) / 2);
+            y: p.y;
+            width: p.w;
+            height: p.h;
+            background: white;
+            border-width: p.loaded ? 0px : 1px;
+            border-color: #9a9a9a;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: p.image;
+                // stretched while a re-render at the new zoom is pending
+                image-fit: fill;
+                visible: p.loaded;
+            }
+        }
+    }
+
+    changed scroll-y => {
+        sv.content-y = -root.scroll-y;
+        root.viewport-changed(root.scroll-y, sv.visible-width, sv.visible-height);
+    }
+}
+
+export component Toolbar inherits Rectangle {
+    callback zoom-in();
+    callback zoom-out();
+    callback zoom-set(string /* "1.25" | "width" | "page" */);
+    callback rotate();
+    callback mode-set(string /* "single" | "continuous" | "two-page" */);
+
+    property <[string]> zoom-values: ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4", "width", "page"];
+    property <[string]> mode-values: ["single", "continuous", "two-page"];
+
+    background: #f3f3f3;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 4px;
+        alignment: start;
+        Button {
+            text: "−";
+            accessible-label: @tr("Zoom out");
+            clicked => { root.zoom-out(); }
+        }
+        Button {
+            text: "+";
+            accessible-label: @tr("Zoom in");
+            clicked => { root.zoom-in(); }
+        }
+        ComboBox {
+            accessible-label: @tr("Zoom");
+            model: ["25%", "50%", "75%", "100%", "125%", "150%", "200%", "300%", "400%", @tr("Fit width"), @tr("Fit page")];
+            current-index: 9;
+            selected => { root.zoom-set(root.zoom-values[self.current-index]); }
+        }
+        Button {
+            text: "⟳";
+            accessible-label: @tr("Rotate");
+            clicked => { root.rotate(); }
+        }
+        ComboBox {
+            accessible-label: @tr("View mode");
+            model: [@tr("Single page"), @tr("Continuous"), @tr("Two pages")];
+            current-index: 1;
+            selected => { root.mode-set(root.mode-values[self.current-index]); }
+        }
+    }
+}
+
+export component StatusBar inherits Rectangle {
+    in property <int> page;
+    in property <int> page-count;
+    in property <int> zoom-percent;
+    callback goto-page(int);
+
+    background: #f3f3f3;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 6px;
+        alignment: start;
+        le := LineEdit {
+            width: 64px;
+            input-type: number;
+            text: root.page;
+            accessible-label: @tr("Page number");
+            accepted(t) => { root.goto-page(t.to-float()); }
+        }
+        Text {
+            vertical-alignment: center;
+            text: @tr("of {}", root.page-count);
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.zoom-percent + "%";
+        }
+    }
+    // LineEdit.text is in-out, so typing breaks the binding; re-sync on page changes.
+    changed page => {
+        le.text = root.page;
+    }
+}

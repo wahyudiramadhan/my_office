@@ -1,3 +1,4 @@
+pub mod app;
 pub mod geometry;
 pub mod layout;
 pub mod open_flow;
@@ -11,5 +12,7 @@ pub mod worker;
 slint::include_modules!();
 
 pub fn run() -> Result<(), slint::PlatformError> {
-    MainWindow::new()?.run()
+    let ui = MainWindow::new()?;
+    app::setup(&ui, std::env::args_os().nth(1).map(Into::into));
+    ui.run()
 }

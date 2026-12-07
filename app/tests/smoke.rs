@@ -4,3 +4,20 @@ fn main_window_constructs_headless() {
     let w = my_office::MainWindow::new().unwrap();
     assert_eq!(w.get_app_title(), "My Office — PDF");
 }
+
+#[test]
+fn viewport_changed_reaches_rust_with_pages_set() {
+    use slint::{Image, Model, ModelRc, VecModel};
+    use std::{cell::RefCell, rc::Rc};
+    i_slint_backend_testing::init_no_event_loop();
+    let w = my_office::MainWindow::new().unwrap();
+    let page = |i: i32, y: f32| my_office::PageItem { index: i, x: 16.0, y, w: 600.0, h: 800.0, image: Image::default(), loaded: false };
+    w.set_pages(ModelRc::new(VecModel::from(vec![page(0, 16.0), page(1, 832.0)])));
+    w.set_content_height(2000.0);
+    let got = Rc::new(RefCell::new(None));
+    let g = got.clone();
+    w.on_viewport_changed(move |y, vw, vh| *g.borrow_mut() = Some((y, vw, vh)));
+    w.invoke_viewport_changed(120.0, 800.0, 600.0);
+    assert_eq!(*got.borrow(), Some((120.0, 800.0, 600.0)));
+    assert_eq!(w.get_pages().row_count(), 2);
+}
