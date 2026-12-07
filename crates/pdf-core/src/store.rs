@@ -165,6 +165,11 @@ impl DocStore {
         Ok(())
     }
 
+    /// `path` is open as a document other than `id` (a path that does not exist is not open).
+    pub fn path_open_as_other(&self, id: DocId, path: &Path) -> bool {
+        std::fs::canonicalize(path).is_ok_and(|c| self.by_path.get(&c).is_some_and(|&other| other != id))
+    }
+
     /// After Save As: `id` now lives at `new` (which must exist), so `open(new)` finds it and `open(old)` reads the old file.
     /// Fails without changing anything if `new` is already open as another document.
     pub fn set_path(&mut self, id: DocId, new: &Path) -> Result<(), CoreError> {

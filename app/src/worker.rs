@@ -56,6 +56,9 @@ fn flags(store: &DocStore, id: DocId) -> EditFlags {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), String> {
+    if store.path_open_as_other(id, path) {
+        return Err("That file is open in another tab — close it first".into());
+    }
     crate::save::atomic_write(path, store.bytes(id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     // Save As: the document now lives at `path` (reopening it must find this tab; split names come from it)
     if store.info(id).map_err(|e| e.to_string())?.path != path {
@@ -153,6 +156,11 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
         Request::Redo(id) => Response::Edited(id, store.redo(id), flags(store, id)),
         Request::Save { id, path, then_close } => {
             let res = save(store, id, &path);
+            // on success: the canonical path the store now keys the document by
+            let path = match (&res, store.info(id)) {
+                (Ok(()), Ok(i)) => i.path.clone(),
+                _ => path,
+            };
             Response::Saved(id, path, res, then_close, flags(store, id))
         }
         Request::Export { id, pages, split, dir_or_path } => {

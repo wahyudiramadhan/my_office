@@ -205,6 +205,10 @@ fn set_path_rekeys_after_save_as() {
     let mut s = store();
     let id = s.open(&old, None).unwrap().id;
     let other_id = s.open(&other, None).unwrap().id;
+    assert!(s.path_open_as_other(id, &other));
+    assert!(!s.path_open_as_other(id, &old), "its own path");
+    assert!(!s.path_open_as_other(id, &new), "exists but not open");
+    assert!(!s.path_open_as_other(id, &dir.join("missing.pdf")));
     assert!(s.set_path(id, &other).is_err(), "already open as another doc");
     assert_eq!(s.open(&old, None).unwrap().id, id, "a failed set_path changes nothing");
     s.set_path(id, &new).unwrap();

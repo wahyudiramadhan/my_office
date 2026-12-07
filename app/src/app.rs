@@ -830,7 +830,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     return;
                 }
                 let Some(t) = s.tabs.tabs.iter_mut().find(|t| t.doc.id == id) else { return };
-                t.doc.path = path.clone();
+                t.doc.path = path.clone(); // the store's canonical path (worker sends info.path on success)
                 set_dirty(&mut s, id, dirty);
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(f) = crate::recent::recent_file() {
@@ -1038,11 +1038,19 @@ fn save_doc(st: &Rc<RefCell<AppState>>, id: DocId, save_as: bool, then_close: bo
 
 /// Sends an Edit/Undo/Redo unless one for the same document is still on its way.
 #[cfg(not(target_arch = "wasm32"))]
-fn send_edit(st: &RefCell<AppState>, r: Request) {
-    let (Request::Edit(id, _) | Request::Undo(id) | Request::Redo(id)) = &r else { return send(st, r) };
-    if st.borrow_mut().pending_edit.insert(*id) {
-        send(st, r);
+/// Returns false when one is pending (or there is no worker) and nothing was sent.
+fn send_edit(st: &RefCell<AppState>, r: Request) -> bool {
+    let id = match &r {
+        Request::Edit(id, _) | Request::Undo(id) | Request::Redo(id) => *id,
+        _ => unreachable!("send_edit takes Edit/Undo/Redo only"),
+    };
+    let s = &mut *st.borrow_mut();
+    let Some(w) = &s.worker else { return false };
+    if !s.pending_edit.insert(id) {
+        return false;
     }
+    w.send(r);
+    true
 }
 
 /// Page edits, save and undo for the active tab (desktop only: `commands::action` keeps them off on the web).
@@ -1080,14 +1088,20 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
             let quarter_turns = if a == RotatePagesCw { 1 } else { -1 };
             send_edit(st, Request::Edit(id, EditOp::RotatePages { pages, quarter_turns }));
         }
-        DeletePages if need_pages() => send_edit(st, Request::Edit(id, EditOp::DeletePages { pages })),
+        DeletePages if need_pages() => {
+            send_edit(st, Request::Edit(id, EditOp::DeletePages { pages }));
+        }
         InsertPages => {
             let (at, ui_weak) = (insert_at(&pages, n), ui.as_weak());
             spawn(Box::pin(async move {
                 let Some(f) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_file().await else { return };
                 let (Some(st), Some(ui)) = (weak.upgrade(), ui_weak.upgrade()) else { return };
                 match std::fs::read(f.path()) {
-                    Ok(bytes) => send_edit(&st, Request::Edit(id, EditOp::InsertFromBytes { at, bytes, password: None })),
+                    Ok(bytes) => {
+                        if !send_edit(&st, Request::Edit(id, EditOp::InsertFromBytes { at, bytes, password: None })) {
+                            ui.invoke_show_toast("Please wait…".into());
+                        }
+                    }
                     Err(e) => ui.invoke_show_toast(format!("Couldn't read {}: {e}", f.file_name()).into()),
                 }
             }));
@@ -1124,8 +1138,12 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
         }
         Save => save_doc(st, id, false, false),
         SaveAs => save_doc(st, id, true, false),
-        Undo => send_edit(st, Request::Undo(id)),
-        Redo => send_edit(st, Request::Redo(id)),
+        Undo => {
+            send_edit(st, Request::Undo(id));
+        }
+        Redo => {
+            send_edit(st, Request::Redo(id));
+        }
         _ => {}
     }
 }
