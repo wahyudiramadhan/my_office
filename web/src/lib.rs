@@ -40,13 +40,18 @@ pub fn pdfium_ready() {
     ui(|w| my_office::app::setup(w, None));
 }
 
+// JS calls these from promise continuations, outside any event-loop wakeup: a Slint timer started there (the
+// web worker's queue) gets no deadline until the next input event. invoke_from_event_loop wakes the loop first.
 #[wasm_bindgen]
-pub fn open_pdf(name: String, bytes: Vec<u8>) {
-    my_office::app::open_bytes(name, bytes);
+pub fn open_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(move || my_office::app::open_bytes(name, bytes)).map_err(js_err)
 }
 
 /// Called by index.html's `myOfficeRecent.publish()` with the recent list as JSON.
 #[wasm_bindgen]
-pub fn set_recent_web(json: String) {
-    ui(|w| my_office::app::set_recent_web(w, json));
+pub fn set_recent_web(json: String) -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(move || {
+        ui(|w| my_office::app::set_recent_web(w, json));
+    })
+    .map_err(js_err)
 }

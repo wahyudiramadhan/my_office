@@ -779,7 +779,6 @@ pub fn set_recent_web(ui: &MainWindow, json: String) {
     let mut s = st.borrow_mut();
     s.web_recent = home::parse_web_recent(&json);
     refresh_recent(ui, &s);
-    ui.window().request_redraw();
 }
 
 /// Clicks the page's hidden `<input id="file">`; index.html passes the chosen file to `open_bytes`.
@@ -797,9 +796,6 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if let Some(st) = STATE.with(|s| s.borrow().clone()) {
                 handle_response(&ui, &st, r);
-                // web: changes made outside a Slint input event do not schedule a frame by themselves
-                #[cfg(target_arch = "wasm32")]
-                ui.window().request_redraw();
             }
         });
     })
