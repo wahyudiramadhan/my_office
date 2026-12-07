@@ -20,6 +20,15 @@ fn open_reports_title_page_count_and_mixed_sizes() {
 }
 
 #[test]
+fn blank_a4_pdf_opens_with_one_a4_page() {
+    let mut s = store();
+    let bytes = pdf_core::blank_a4_pdf().unwrap();
+    let d = s.open_bytes("Untitled.pdf", bytes, None).unwrap();
+    assert_eq!(d.page_count, 1);
+    assert!((d.pages[0].width_pt - 595.0).abs() < 1.0 && (d.pages[0].height_pt - 842.0).abs() < 1.0);
+}
+
+#[test]
 fn open_missing_file_is_not_found() {
     let r = store().open(&fixture("tidak-ada.pdf"), None);
     assert!(matches!(r, Err(CoreError::NotFound(_))), "{r:?}");

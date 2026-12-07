@@ -490,6 +490,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 }
                 return;
             }
+            Response::Blank(_) => {} // wired in the Home dashboard tasks
             Response::Searched(id, q, res) => {
                 if s.debug_search.as_deref() == Some(q.as_str()) {
                     s.debug_search = None;

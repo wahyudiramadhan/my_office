@@ -9,6 +9,15 @@ pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
     PDFIUM_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A one-page A4 PDF, serialized (for the Home "new document" action).
+pub fn blank_a4_pdf() -> Result<Vec<u8>, CoreError> {
+    let _g = lock();
+    let corrupt = |e: PdfiumError| CoreError::Corrupt(e.to_string());
+    let mut doc = pdfium().create_new_pdf().map_err(corrupt)?;
+    doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4()).map_err(corrupt)?;
+    doc.save_to_bytes().map_err(corrupt)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DocId(pub u64);
 

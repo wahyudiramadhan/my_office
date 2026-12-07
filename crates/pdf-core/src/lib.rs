@@ -7,5 +7,5 @@ mod text;
 pub use engine::{init, platform_dir};
 pub use error::CoreError;
 pub use render::{RenderedPage, Rotation, MAX_RENDER_SIDE_PX, MAX_SCALE, MIN_SCALE};
-pub use store::{DocId, DocInfo, DocStore, PageSize};
+pub use store::{blank_a4_pdf, DocId, DocInfo, DocStore, PageSize};
 pub use text::{OutlineItem, RectPt, SearchHit, SearchResult, TextRun, MAX_SEARCH_HITS};

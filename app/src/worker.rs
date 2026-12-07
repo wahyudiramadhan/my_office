@@ -24,6 +24,7 @@ pub enum Request {
     Outline(DocId),
     TextLayer(DocId, u16),
     Search(DocId, String),
+    NewBlank,
 }
 
 pub enum Response {
@@ -32,6 +33,7 @@ pub enum Response {
     Outline(DocId, Result<Vec<OutlineItem>, CoreError>),
     TextLayer(DocId, u16, Result<Arc<Vec<TextRun>>, CoreError>),
     Searched(DocId, String, Result<SearchResult, CoreError>),
+    Blank(Result<Vec<u8>, CoreError>),
 }
 
 /// Pops the next request, dropping `Render`s that are no longer wanted. Others are never dropped.
@@ -81,6 +83,7 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
         }
         Request::Outline(id) => Response::Outline(id, store.outline(id)),
         Request::TextLayer(id, p) => Response::TextLayer(id, p, store.text_layer(id, p).map(Arc::new)),
+        Request::NewBlank => Response::Blank(pdf_core::blank_a4_pdf()),
         Request::Search(id, q) => {
             let res = store.search(id, &q);
             Response::Searched(id, q, res)
@@ -100,6 +103,7 @@ fn panicked(r: &Request) -> Option<Response> {
         Request::Outline(id) => Response::Outline(*id, Err(e())),
         Request::TextLayer(id, p) => Response::TextLayer(*id, *p, Err(e())),
         Request::Search(id, q) => Response::Searched(*id, q.clone(), Err(e())),
+        Request::NewBlank => Response::Blank(Err(e())),
     })
 }
 

@@ -40,4 +40,8 @@ fn worker_opens_renders_and_reports_errors_via_sink() {
     w.send(Request::Render(stale));
     w.send(Request::Search(info.id, "Halo".into()));
     assert!(matches!(rx.recv_timeout(T).unwrap(), Response::Searched(..)));
+
+    w.send(Request::NewBlank);
+    let Response::Blank(Ok(b)) = rx.recv_timeout(T).unwrap() else { panic!("blank failed") };
+    assert!(b.starts_with(b"%PDF"));
 }
