@@ -190,26 +190,15 @@ pub fn action(id: &str) -> Option<Action> {
         "theme.system" => ThemeSystem,
         "theme.toggle" => ThemeToggle,
         "tool.organize" => Organize,
-        // web: PDFium cannot save in the wasm build, so editing stays "coming soon"
-        #[cfg(not(target_arch = "wasm32"))]
         "page.rotate-cw" => RotatePagesCw,
-        #[cfg(not(target_arch = "wasm32"))]
         "page.rotate-ccw" => RotatePagesCcw,
-        #[cfg(not(target_arch = "wasm32"))]
         "page.delete" => DeletePages,
-        #[cfg(not(target_arch = "wasm32"))]
         "page.insert" => InsertPages,
-        #[cfg(not(target_arch = "wasm32"))]
         "page.extract" => ExtractPages,
-        #[cfg(not(target_arch = "wasm32"))]
         "page.split" => SplitPages,
-        #[cfg(not(target_arch = "wasm32"))]
         "file.save" => Save,
-        #[cfg(not(target_arch = "wasm32"))]
         "file.save-as" => SaveAs,
-        #[cfg(not(target_arch = "wasm32"))]
         "edit.undo" => Undo,
-        #[cfg(not(target_arch = "wasm32"))]
         "edit.redo" => Redo,
         _ => return None,
     })
@@ -291,18 +280,15 @@ mod tests {
 
     #[test]
     fn only_listed_commands_are_active() {
-        let mut active = vec![
+        let active = [
             "file.open", "tab.close", "app.home", "tab.next", "doc.info", "view.zoom-in",
             "view.zoom-out", "view.zoom-reset", "view.fit-width", "view.fit-page",
             "view.rotate", "view.single", "view.continuous", "view.two-page", "page.first",
             "page.prev", "page.next", "page.last", "search.text", "app.palette",
             "theme.light", "theme.dark", "theme.system", "theme.toggle", "tool.organize",
-        ];
-        #[cfg(not(target_arch = "wasm32"))]
-        active.extend([
             "page.rotate-cw", "page.rotate-ccw", "page.delete", "page.insert", "page.extract",
             "page.split", "file.save", "file.save-as", "edit.undo", "edit.redo",
-        ]);
+        ];
         for c in all() {
             assert_eq!(action(c.id).is_some(), active.contains(&c.id), "{}", c.id);
         }

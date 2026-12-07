@@ -47,6 +47,12 @@ pub fn open_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
     slint::invoke_from_event_loop(move || my_office::app::open_bytes(name, bytes)).map_err(js_err)
 }
 
+/// Called by index.html with the file picked for Insert pages.
+#[wasm_bindgen]
+pub fn insert_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(move || my_office::app::insert_bytes(name, bytes)).map_err(js_err)
+}
+
 /// Called by index.html's `myOfficeRecent.publish()` with the recent list as JSON.
 #[wasm_bindgen]
 pub fn set_recent_web(json: String) -> Result<(), JsValue> {

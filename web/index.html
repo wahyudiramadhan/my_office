@@ -12,9 +12,20 @@
 <body>
   <canvas id="canvas"></canvas>
   <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="insert" accept="application/pdf,.pdf" hidden>
   <script>const t0 = performance.now();</script>
   <script src="pdfium.js" defer></script>
   <script>
+    // Save / Extract / Split: the browser downloads the bytes (a view into wasm memory, so copied first).
+    window.myOfficeDownload = (name, view) => {
+      const url = URL.createObjectURL(new Blob([view.slice()], { type: "application/pdf" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000); // some browsers still read the blob just after the click
+    };
+    // Set from Rust (web::set_unsaved) while any tab has unsaved edits.
+    window.myOfficeUnsaved = false;
+    addEventListener("beforeunload", (e) => { if (window.myOfficeUnsaved) e.preventDefault(); });
     // Recent files in IndexedDB (db "my-office", store "recent"). Failures only warn: opening still works.
     window.myOfficeRecent = (() => {
       const KEEP = 10;
@@ -51,13 +62,27 @@
         } catch (e) { warn("read", e); }
         window.wasmBindings.set_recent_web(JSON.stringify(list));
       };
-      const put = async (name, view) => {
+      // replace: Save drops the older entries with this name (the saved bytes have a new key)
+      const put = async (name, view, replace = false) => {
         const bytes = view.slice(); // the view points into wasm memory; copy before any await
         try {
           if (!crypto.subtle) throw new Error("crypto.subtle needs a secure context");
           const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
           const key = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
           const s = await tx("readwrite");
+          if (replace) {
+            const stale = await new Promise((ok, err) => {
+              const keys = [];
+              const c = s.openCursor();
+              c.onerror = () => err(c.error);
+              c.onsuccess = () => {
+                if (!c.result) return ok(keys);
+                if (c.result.value.name === name && c.result.value.key !== key) keys.push(c.result.value.key);
+                c.result.continue();
+              };
+            });
+            stale.forEach((k) => s.delete(k));
+          }
           s.put({ key, name, size: bytes.length, opened_at_ms: Date.now(), bytes });
           const oldestFirst = await done(s.index("opened_at_ms").getAllKeys());
           oldestFirst.slice(0, -KEEP).forEach((k) => s.delete(k));
@@ -92,6 +117,12 @@
       // Ctrl/Cmd+O in the app clicks this input.
       document.getElementById("file").addEventListener("change", async (e) => {
         for (const f of e.target.files) app.open_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
+        e.target.value = "";
+      });
+      // Insert pages (the app clicks this input and remembers where to insert).
+      document.getElementById("insert").addEventListener("change", async (e) => {
+        const f = e.target.files[0];
+        if (f) app.insert_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
         e.target.value = "";
       });
     });

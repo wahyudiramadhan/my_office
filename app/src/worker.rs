@@ -91,15 +91,36 @@ fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, out: &std::pa
     Ok(parts.len())
 }
 
-// web: PDFium cannot save in the wasm build; the commands are "coming soon" there and never send these
+/// Web: Save downloads the file and replaces its Recent entry; the name is `path`'s file name.
 #[cfg(target_arch = "wasm32")]
-fn save(_: &mut DocStore, _: DocId, _: &std::path::Path) -> Result<(), String> {
-    Err("saving is not available on the web yet".into())
+fn save(store: &mut DocStore, id: DocId, path: &std::path::Path) -> Result<(), String> {
+    let name = path.file_name().map_or("Document.pdf".into(), |n| n.to_string_lossy().into_owned());
+    let bytes = store.bytes(id).map_err(|e| e.to_string())?;
+    crate::web::download(&name, bytes);
+    crate::web::recent_put(&name, bytes, true);
+    store.mark_saved(id);
+    // Save As: the tab now carries the new name
+    if store.info(id).map_err(|e| e.to_string())?.path != std::path::Path::new(&name) {
+        store.rename(id, &name).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
+/// Web: downloads `<stem> (pages).pdf` or one `<stem> (part N).pdf` per part; `_out` is unused.
 #[cfg(target_arch = "wasm32")]
-fn export(_: &DocStore, _: DocId, _: &[u16], _: bool, _: &std::path::Path) -> Result<usize, String> {
-    Err("exporting is not available on the web yet".into())
+fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, _out: &std::path::Path) -> Result<usize, String> {
+    let e = |e: CoreError| e.to_string();
+    let path = &store.info(id).map_err(e)?.path;
+    if !split {
+        crate::web::download(&crate::save::extract_name(path), &store.extract(id, pages).map_err(e)?);
+        return Ok(1);
+    }
+    let parts = store.split(id, pages).map_err(e)?;
+    let stem = path.file_stem().map_or("Document".into(), |s| s.to_string_lossy());
+    for (i, b) in parts.iter().enumerate() {
+        crate::web::download(&format!("{stem} (part {}).pdf", i + 1), b);
+    }
+    Ok(parts.len())
 }
 
 /// Pops the next request, dropping `Render`s that are no longer wanted. Others are never dropped.

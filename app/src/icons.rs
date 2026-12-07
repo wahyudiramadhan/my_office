@@ -67,7 +67,7 @@ mod tests {
         assert!(open.enabled);
         assert_eq!(open.tint.alpha(), 0);
         let save = command_item(commands::find("file.save").unwrap());
-        assert_eq!(save.enabled, cfg!(not(target_arch = "wasm32")));
+        assert!(save.enabled);
         assert!(!command_item(commands::find("file.print").unwrap()).enabled);
         let export = command_item(commands::find("tool.export").unwrap());
         assert_eq!(export.tint, Color::from_rgb_u8(0x2b, 0x6f, 0xd6));

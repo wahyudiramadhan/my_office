@@ -106,6 +106,9 @@ pub struct AppState {
     /// Web: (name, bytes) of the last open sent, stored in IndexedDB once it opens.
     #[cfg(target_arch = "wasm32")]
     pending_bytes: Option<(String, Vec<u8>)>,
+    /// Web: Insert is waiting for the file picker: (document, insert position).
+    #[cfg(target_arch = "wasm32")]
+    pending_insert: Option<(DocId, u16)>,
 }
 
 impl AppState {
@@ -174,6 +177,8 @@ impl AppState {
             web_recent: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             pending_bytes: None,
+            #[cfg(target_arch = "wasm32")]
+            pending_insert: None,
         }
     }
 }
@@ -426,6 +431,8 @@ fn refresh_tabs(ui: &MainWindow, st: &AppState) {
         })
         .collect();
     ui.set_tabs(ModelRc::new(VecModel::from(rows)));
+    #[cfg(target_arch = "wasm32")]
+    crate::web::set_unsaved(!st.dirty.is_empty());
     ui.set_active_tab(st.tabs.active.map_or(-1, |d| d.0 as i32));
 }
 
@@ -507,7 +514,6 @@ fn refresh_recent(ui: &MainWindow, st: &AppState) {
     ui.set_recent(ModelRc::new(VecModel::from(rows)));
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn send(st: &RefCell<AppState>, r: Request) {
     if let Some(w) = &st.borrow().worker {
         w.send(r);
@@ -699,7 +705,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 drop_foreign_search(ui, &mut s, info.id);
                 #[cfg(target_arch = "wasm32")]
                 if let Some((name, bytes)) = s.pending_bytes.take_if(|(n, _)| _path == std::path::Path::new(n)) {
-                    recent_put(&name, &bytes);
+                    crate::web::recent_put(&name, &bytes, false);
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(f) = crate::recent::recent_file() {
@@ -943,9 +949,8 @@ fn close_now(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     continue_exit(ui, st);
 }
 
-/// Closes a tab; a dirty one asks Save / Don't save / Cancel first (desktop).
+/// Closes a tab; a dirty one asks Save / Don't save / Cancel first.
 fn close_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
-    #[cfg(not(target_arch = "wasm32"))]
     if unsaved(&st.borrow(), id) {
         return confirm_close(ui, st, id);
     }
@@ -974,12 +979,32 @@ fn continue_exit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
     }
 }
 
+/// File name of `id`'s tab ("" if closed).
+fn tab_file_name(s: &AppState, id: DocId) -> String {
+    s.tabs.tabs.iter().find(|t| t.doc.id == id).map_or(String::new(), |t| {
+        t.doc.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())
+    })
+}
+
+/// The answer to "Save changes?": "save" | "discard" | anything else cancels (and a pending exit).
+fn confirmed(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId, choice: &str) {
+    match choice {
+        "save" => save_doc(st, id, false, true),
+        "discard" => close_now(ui, st, id),
+        _ => st.borrow_mut().exiting = false,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn confirm_close(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
+    let name = tab_file_name(&st.borrow(), id);
+    ui.invoke_open_confirm(id.0 as i32, name.into());
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn confirm_close(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     use rfd::{MessageButtons, MessageDialogResult as R, MessageLevel};
-    let name = st.borrow().tabs.tabs.iter().find(|t| t.doc.id == id).map_or(String::new(), |t| {
-        t.doc.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())
-    });
+    let name = tab_file_name(&st.borrow(), id);
     let make = || {
         rfd::AsyncMessageDialog::new()
             .set_level(MessageLevel::Warning)
@@ -993,18 +1018,26 @@ fn confirm_close(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     let spawned = slint::spawn_local(async move {
         let res = dialog.show().await;
         let (Some(ui), Some(st)) = (weak.upgrade(), st_weak.upgrade()) else { return };
-        match res {
-            R::Yes => save_doc(&st, id, false, true),
-            R::Custom(b) if b == "Save" => save_doc(&st, id, false, true),
-            R::No => close_now(&ui, &st, id),
-            R::Custom(b) if b == "Don't save" => close_now(&ui, &st, id),
-            _ => st.borrow_mut().exiting = false,
-        }
+        let choice = match res {
+            R::Yes => "save",
+            R::Custom(b) if b == "Save" => "save",
+            R::No => "discard",
+            R::Custom(b) if b == "Don't save" => "discard",
+            _ => "cancel",
+        };
+        confirmed(&ui, &st, id, choice);
     });
     if let Err(e) = spawned {
         eprintln!("cannot show the save dialog: {e}");
         st.borrow_mut().exiting = false;
     }
+}
+
+/// Web: downloads `id` under its tab name (Save As asks for the name first, through `open-prompt`).
+#[cfg(target_arch = "wasm32")]
+fn save_doc(st: &Rc<RefCell<AppState>>, id: DocId, _save_as: bool, then_close: bool) {
+    let Some(path) = st.borrow().tabs.tabs.iter().find(|t| t.doc.id == id).map(|t| t.doc.path.clone()) else { return };
+    send(st, Request::Save { id, path, then_close });
 }
 
 /// Saves `id` to its own file, or asks where (Save As, or a document without a file on disk).
@@ -1037,7 +1070,6 @@ fn save_doc(st: &Rc<RefCell<AppState>>, id: DocId, save_as: bool, then_close: bo
 }
 
 /// Sends an Edit/Undo/Redo unless one for the same document is still on its way.
-#[cfg(not(target_arch = "wasm32"))]
 /// Returns false when one is pending (or there is no worker) and nothing was sent.
 fn send_edit(st: &RefCell<AppState>, r: Request) -> bool {
     let id = match &r {
@@ -1053,10 +1085,11 @@ fn send_edit(st: &RefCell<AppState>, r: Request) -> bool {
     true
 }
 
-/// Page edits, save and undo for the active tab (desktop only: `commands::action` keeps them off on the web).
-#[cfg(not(target_arch = "wasm32"))]
+/// Page edits, save and undo for the active tab.
 fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands::Action) {
-    use crate::{commands::Action::*, organize::insert_at, save::extract_name};
+    use crate::{commands::Action::*, organize::insert_at};
+    #[cfg(not(target_arch = "wasm32"))]
+    use crate::save::extract_name;
     use pdf_core::EditOp;
     if ui.get_show_home() {
         return;
@@ -1074,11 +1107,13 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
         }
         !pages.is_empty()
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let spawn = |f: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>| {
         if let Err(e) = slint::spawn_local(f) {
             eprintln!("cannot show the file dialog: {e}");
         }
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let weak = Rc::downgrade(st);
     match a {
         RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | Undo | Redo if st.borrow().pending_edit.contains(&id) => {
@@ -1091,6 +1126,17 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
         DeletePages if need_pages() => {
             send_edit(st, Request::Edit(id, EditOp::DeletePages { pages }));
         }
+        #[cfg(target_arch = "wasm32")]
+        InsertPages => {
+            st.borrow_mut().pending_insert = Some((id, insert_at(&pages, n)));
+            crate::web::pick_file("insert");
+        }
+        #[cfg(target_arch = "wasm32")]
+        ExtractPages if need_pages() => {
+            let _ = path; // web: the download is named after the tab
+            send(st, Request::Export { id, pages, split: false, dir_or_path: PathBuf::new() });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         InsertPages => {
             let (at, ui_weak) = (insert_at(&pages, n), ui.as_weak());
             spawn(Box::pin(async move {
@@ -1106,6 +1152,7 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
                 }
             }));
         }
+        #[cfg(not(target_arch = "wasm32"))]
         ExtractPages if need_pages() => {
             let mut dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(extract_name(&path));
             if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
@@ -1125,18 +1172,27 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
                 return;
             }
             let starts = pages;
-            let mut dialog = rfd::AsyncFileDialog::new();
-            if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
-                dialog = dialog.set_directory(d);
-            }
-            spawn(Box::pin(async move {
-                let Some(dir) = dialog.pick_folder().await else { return };
-                if let Some(st) = weak.upgrade() {
-                    send(&st, Request::Export { id, pages: starts, split: true, dir_or_path: dir.path().to_path_buf() });
+            #[cfg(target_arch = "wasm32")]
+            send(st, Request::Export { id, pages: starts, split: true, dir_or_path: PathBuf::new() });
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let mut dialog = rfd::AsyncFileDialog::new();
+                if let Some(d) = path.parent().filter(|d| d.is_absolute()) {
+                    dialog = dialog.set_directory(d);
                 }
-            }));
+                spawn(Box::pin(async move {
+                    let Some(dir) = dialog.pick_folder().await else { return };
+                    if let Some(st) = weak.upgrade() {
+                        send(&st, Request::Export { id, pages: starts, split: true, dir_or_path: dir.path().to_path_buf() });
+                    }
+                }));
+            }
         }
         Save => save_doc(st, id, false, false),
+        // web: no save dialog; the name is asked in the page and comes back through `prompt-done`
+        #[cfg(target_arch = "wasm32")]
+        SaveAs => ui.invoke_open_prompt("save-as".into(), "Save as".into(), tab_file_name(&st.borrow(), id).into()),
+        #[cfg(not(target_arch = "wasm32"))]
         SaveAs => save_doc(st, id, true, false),
         Undo => {
             send_edit(st, Request::Undo(id));
@@ -1281,15 +1337,6 @@ fn send_bytes(s: &mut AppState, name: String, bytes: Vec<u8>) {
     w.send(Request::OpenBytes { name, bytes, password: None });
 }
 
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(js_namespace = myOfficeRecent)]
-extern "C" {
-    #[wasm_bindgen(js_name = put)]
-    fn recent_put(name: &str, bytes: &[u8]);
-    #[wasm_bindgen(js_name = open)]
-    fn recent_open(key: &str);
-}
-
 /// Web: the recent list from IndexedDB (JSON from `myOfficeRecent.publish` in index.html). No-op before `setup`.
 #[cfg(target_arch = "wasm32")]
 pub fn set_recent_web(ui: &MainWindow, json: String) {
@@ -1299,12 +1346,18 @@ pub fn set_recent_web(ui: &MainWindow, json: String) {
     refresh_recent(ui, &s);
 }
 
-/// Clicks the page's hidden `<input id="file">`; index.html passes the chosen file to `open_bytes`.
+/// Web: the file picked for a pending Insert (index.html's `<input id="insert">`). Dropped if its tab closed.
 #[cfg(target_arch = "wasm32")]
-pub fn pick_file_web() -> bool {
-    use wasm_bindgen::JsCast;
-    let input = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("file"));
-    input.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()).map(|e| e.click()).is_some()
+pub fn insert_bytes(_name: String, bytes: Vec<u8>) {
+    let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
+    let Some((id, at)) = st.borrow_mut().pending_insert.take() else { return };
+    if !st.borrow().tabs.tabs.iter().any(|t| t.doc.id == id) {
+        return;
+    }
+    let edit = Request::Edit(id, pdf_core::EditOp::InsertFromBytes { at, bytes, password: None });
+    if !send_edit(&st, edit) {
+        eprintln!("insert: an edit of that document is still running");
+    }
 }
 
 /// Runs a command-registry id through the same handlers the UI and shortcuts use.
@@ -1349,12 +1402,8 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
                 close_tab(ui, st, id);
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | ExtractPages | SplitPages | Save | SaveAs | Undo
         | Redo => edit_command(ui, st, a),
-        #[cfg(target_arch = "wasm32")]
-        RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | ExtractPages | SplitPages | Save | SaveAs | Undo
-        | Redo => {}
         NextTab => {
             switch_tab(ui, st, TabAction::NextTab);
             ui.set_show_home(st.borrow().tabs.active.is_none());
@@ -1616,17 +1665,21 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     #[cfg(target_arch = "wasm32")]
     {
         on!(on_open_clicked, |_ui, _st| {
-            pick_file_web();
+            crate::web::pick_file("file");
         });
         on!(on_new_pdf, |_ui, st| {
-            let mut s = st.borrow_mut();
-            s.pending_blank = true;
-            if let Some(w) = &s.worker {
-                w.send(Request::NewBlank);
+            st.borrow_mut().pending_blank = true;
+            send(st, Request::NewBlank);
+        });
+        on!(on_open_recent, |_ui, _st, key| crate::web::recent_open(&key));
+        on!(on_prompt_done, |_ui, st, kind, text| {
+            let id = st.borrow().tabs.active;
+            if let ("save-as", Some(id), Some(name)) = (kind.as_str(), id, crate::save::pdf_file_name(&text)) {
+                send(st, Request::Save { id, path: name.into(), then_close: false });
             }
         });
-        on!(on_open_recent, |_ui, _st, key| recent_open(&key));
     }
+    on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
 
     let s = st.borrow();

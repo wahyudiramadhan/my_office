@@ -1,8 +1,19 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 use std::path::Path;
 
+/// Web Save As: the typed name as a PDF file name; `None` if blank.
+pub fn pdf_file_name(input: &str) -> Option<String> {
+    let n = input.trim().replace(['/', '\\'], "_");
+    if n.is_empty() {
+        return None;
+    }
+    Some(if n.to_lowercase().ends_with(".pdf") { n } else { format!("{n}.pdf") })
+}
+
 /// Writes `<path>.tmp` beside `path`, syncs it, then renames over `path`.
 /// On any failure the original is untouched and the `.tmp` is removed.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Resolve links so the tmp sits beside the real target and the link survives.
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -37,6 +48,7 @@ pub fn extract_name(doc: &Path) -> String {
 }
 
 /// Writes `<dir>/<base>.pdf`, or `<base> 2.pdf`, `<base> 3.pdf`… if taken. Never replaces a file.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_new(dir: &Path, base: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
     for n in 1u32.. {
         let p = dir.join(if n == 1 { format!("{base}.pdf") } else { format!("{base} {n}.pdf") });
@@ -56,7 +68,7 @@ pub fn write_new(dir: &Path, base: &str, bytes: &[u8]) -> std::io::Result<std::p
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write, extract_name, write_new};
+    use super::{atomic_write, extract_name, pdf_file_name, write_new};
     use std::path::PathBuf;
 
     fn scratch() -> PathBuf {
@@ -119,6 +131,14 @@ mod tests {
         assert_eq!(std::fs::read(d.join("a (part 1).pdf")).unwrap(), b"old");
         assert_eq!(std::fs::read(d.join("a (part 1) 3.pdf")).unwrap(), b"x");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn pdf_file_name_cases() {
+        assert_eq!(pdf_file_name("Report").as_deref(), Some("Report.pdf"));
+        assert_eq!(pdf_file_name(" a.PDF ").as_deref(), Some("a.PDF"));
+        assert_eq!(pdf_file_name("x/y").as_deref(), Some("x_y.pdf"));
+        assert_eq!(pdf_file_name("  "), None);
     }
 
     #[test]
