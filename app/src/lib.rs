@@ -5,6 +5,7 @@ pub mod home;
 pub mod icons;
 pub mod layout;
 pub mod open_flow;
+pub mod organize;
 pub mod page_cache;
 pub mod recent;
 pub mod search_nav;

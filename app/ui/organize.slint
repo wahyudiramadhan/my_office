@@ -1,0 +1,164 @@
+import { Palette } from "std-widgets.slint";
+import { ComingSoonTip } from "toolspanel.slint";
+
+export struct GridItem { index: int, image: image, loaded: bool, selected: bool }
+
+component HeaderButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> soon: true;
+    in property <bool> disabled;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover && !root.disabled ? Palette.foreground.with-alpha(0.1) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: !root.disabled;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        width: 16px;
+        height: 16px;
+        opacity: root.soon || root.disabled ? 0.45 : 1;
+        source: root.icon;
+        colorize: Palette.foreground;
+    }
+    ta := TouchArea { clicked => { if !root.disabled { root.clicked(); } } }
+    ComingSoonTip {
+        x: (parent.width - self.width) / 2;
+        y: parent.height + 4px;
+        z: 10;
+        shown: root.soon && !root.disabled && ta.has-hover;
+    }
+}
+
+// Page grid for "Organize pages": cells 180x240 on a 196x256 pitch; Rust renders the visible rows only.
+export component Organize inherits Rectangle {
+    in property <[GridItem]> grid;
+    in property <int> selected-count;
+    // false while closed: height 0 is reported, so Rust renders nothing
+    in property <bool> shown;
+    callback grid-click(int, bool /* ctrl/cmd */, bool /* shift */);
+    callback grid-open(int);
+    callback grid-viewport-changed(length /* scroll-y */, length /* width */, length /* height */);
+    callback run-command(string);
+    callback close();
+    public function focus-grid() { fs.focus(); }
+
+    property <int> cols: Math.max(1, Math.floor(fl.width / 196px));
+    property <int> rows: Math.ceil(root.grid.length / root.cols);
+    function report() {
+        root.grid-viewport-changed(-fl.content-y, fl.width, root.shown ? fl.height : 0px);
+    }
+
+    background: Palette.alternate-background;
+    // swallow input so the viewer underneath is not reachable
+    TouchArea { }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 48px;
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 2px;
+            Text {
+                text: root.selected-count > 0 ? @tr("{} pages selected", root.selected-count) : @tr("Organize pages");
+                font-size: 14px;
+                font-weight: 600;
+                color: Palette.foreground;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            HeaderButton { icon: @image-url("icons/rotate-ccw.svg"); label: @tr("Rotate left"); clicked => { root.run-command("page.rotate-ccw"); } }
+            HeaderButton { icon: @image-url("icons/rotate-cw.svg"); label: @tr("Rotate right"); clicked => { root.run-command("page.rotate-cw"); } }
+            HeaderButton { icon: @image-url("icons/trash.svg"); label: @tr("Delete"); clicked => { root.run-command("page.delete"); } }
+            HeaderButton { icon: @image-url("icons/file-input.svg"); label: @tr("Insert"); clicked => { root.run-command("page.insert"); } }
+            HeaderButton { icon: @image-url("icons/file-output.svg"); label: @tr("Extract"); clicked => { root.run-command("page.extract"); } }
+            HeaderButton { icon: @image-url("icons/scissors.svg"); label: @tr("Split"); clicked => { root.run-command("page.split"); } }
+            // previous / next selected page: not wired yet
+            HeaderButton { icon: @image-url("icons/chevron-left.svg"); label: @tr("Previous selected page"); soon: false; disabled: true; }
+            HeaderButton { icon: @image-url("icons/chevron-right.svg"); label: @tr("Next selected page"); soon: false; disabled: true; }
+            Rectangle {
+                width: close-t.preferred-width + 24px;
+                border-radius: 6px;
+                background: close-ta.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+                accessible-role: button;
+                accessible-label: @tr("Close");
+                accessible-action-default => { root.close(); }
+                close-t := Text {
+                    text: @tr("Close");
+                    color: Palette.foreground;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-ta := TouchArea { clicked => { root.close(); } }
+            }
+        }
+        fl := Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: root.rows * 256px + 16px;
+            changed content-y => { root.report(); }
+            changed width => { root.report(); }
+            changed height => { root.report(); }
+            for g in root.grid: Rectangle {
+                x: 8px + mod(g.index, root.cols) * 196px;
+                y: 8px + floor(g.index / root.cols) * 256px;
+                width: 180px;
+                height: 240px;
+                border-radius: 6px;
+                background: g.selected ? Palette.accent-background.with-alpha(0.2) : transparent;
+                border-width: g.selected ? 2px : 0px;
+                border-color: Palette.accent-background;
+                accessible-role: list-item;
+                accessible-label: @tr("Page {}", g.index + 1);
+                accessible-item-selected: g.selected;
+                accessible-action-default => { root.grid-click(g.index, false, false); }
+                Rectangle {
+                    x: 10px;
+                    y: 8px;
+                    width: 160px;
+                    height: 210px;
+                    background: white;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    Image {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        source: g.image;
+                        image-fit: contain;
+                        visible: g.loaded;
+                    }
+                }
+                Text {
+                    y: 220px;
+                    width: parent.width;
+                    horizontal-alignment: center;
+                    text: g.index + 1;
+                    color: Palette.foreground;
+                }
+                TouchArea {
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                            fs.focus();
+                            root.grid-click(g.index, e.modifiers.control || e.modifiers.meta, e.modifiers.shift);
+                        }
+                    }
+                    double-clicked => { root.grid-open(g.index); }
+                }
+            }
+        }
+    }
+    changed shown => { root.report(); }
+}

@@ -10,9 +10,10 @@ import { TabRow, TopBar } from "topbar.slint";
 import { ModeBar } from "modebar.slint";
 import { ToolsPanel } from "toolspanel.slint";
 import { ToolStrip } from "toolstrip.slint";
+import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
 
-export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
+export { CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
@@ -100,8 +101,20 @@ export component MainWindow inherits Window {
     in-out property <bool> left-open: true;
     in-out property <string> right-panel: "" /* "" | "comments" | "bookmarks" | "pages" | "form" | "layers" | "attachments" */;
     in-out property <string> tool: "select";
-    // Task 9 adds `organize-open` to this condition
-    property <bool> panels-visible: root.mode != "read" && root.left-open;
+    in-out property <bool> organize-open: false;
+    in property <[GridItem]> grid <=> org.grid;
+    in property <int> selected-count <=> org.selected-count;
+    callback grid-click <=> org.grid-click;
+    callback grid-open(int);
+    callback grid-viewport-changed <=> org.grid-viewport-changed;
+    property <bool> panels-visible: root.mode != "read" && root.left-open && !root.organize-open;
+    changed organize-open => {
+        if root.organize-open {
+            org.focus-grid();
+        } else {
+            keys.focus();
+        }
+    }
     // Read mode hides the right panel but keeps the rail
     property <bool> right-shown: root.mode != "read" && root.right-panel != "";
     // narrow windows have room for one side panel only
@@ -188,7 +201,9 @@ export component MainWindow inherits Window {
                         close => { root.left-open = false; }
                         run-command(id) => { root.run-command(id); }
                     }
-                    VerticalLayout {
+                    Rectangle {
+                      horizontal-stretch: 1;
+                      VerticalLayout {
                         search := SearchBar {
                             visible: root.search-open;
                             height: root.search-open ? self.preferred-height : 0px;
@@ -207,13 +222,24 @@ export component MainWindow inherits Window {
                                 keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
                                 root.pointer-down(p, x, y);
                             }
-                            if root.mode != "read": ToolStrip {
+                            if root.mode != "read" && !root.organize-open: ToolStrip {
                                 x: 12px;
                                 y: 12px;
                                 tool <=> root.tool;
                                 run-command(id) => { root.run-command(id); }
                             }
                         }
+                      }
+                      org := Organize {
+                          visible: root.organize-open;
+                          shown: root.organize-open;
+                          run-command(id) => { root.run-command(id); }
+                          close => { root.organize-open = false; }
+                          grid-open(i) => {
+                              root.organize-open = false;
+                              root.grid-open(i);
+                          }
+                      }
                     }
                     // always instantiated: Rust reads the thumbnail list's size from it
                     rpanel := RightPanel {
@@ -294,7 +320,9 @@ export component MainWindow inherits Window {
     }
     // shortcuts must reach `keys` again after Home had focus
     changed show-home => {
-        if !root.show-home {
+        if root.show-home {
+            root.organize-open = false;
+        } else {
             keys.focus();
         }
     }

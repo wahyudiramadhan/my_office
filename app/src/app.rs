@@ -5,13 +5,14 @@ use crate::{
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
         PAGE_GAP, PX_PER_PT,
     },
+    organize::Selection,
     page_cache::{PageCache, PageKey, DEFAULT_BUDGET},
     search_nav::{doc_has_text, SearchNav},
     shortcuts::{resolve, Shortcut},
     tabs::{Tab, TabAction, Tabs},
     worker::{Request, Response, Worker},
     sidebar::{flatten_outline, toggle_row},
-    HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
+    GridItem, HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
 use pdf_core::{DocId, DocInfo, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
@@ -28,6 +29,9 @@ const ZOOM_DEBOUNCE: Duration = Duration::from_millis(150);
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Thumbnail width in logical px (the box in sidebar.slint).
 const THUMB_W: f32 = 120.0;
+/// Organize grid thumbnail width and cell pitch in logical px (the sizes in organize.slint).
+const GRID_W: f32 = 160.0;
+const GRID_STEP: (f32, f32) = (196.0, 256.0);
 
 /// (gen, doc, rotation, zoom, content w, content h, visible pages) as f32 bits.
 type HlSig = (u64, DocId, Rotation, u32, u32, u32, Vec<u16>);
@@ -63,6 +67,13 @@ pub struct AppState {
     /// Thumbnail rows holding an image.
     thumbs_shown: HashSet<u16>,
     thumb_active: Option<u16>,
+    /// Organize grid: model, (doc, scale_q) it was built for, rows holding an image, (scroll-y, width, height) from the UI.
+    grid: Rc<VecModel<GridItem>>,
+    grid_for: Option<(DocId, u16)>,
+    grid_shown: HashSet<u16>,
+    grid_view: (f32, f32, f32),
+    grid_range: (u16, u16),
+    page_sel: Selection,
     /// Outline per document with its expanded index paths.
     outlines: HashMap<DocId, (Vec<OutlineItem>, HashSet<Vec<usize>>)>,
     /// Text layer per page; None while requested.
@@ -117,6 +128,12 @@ impl AppState {
             thumbs_for: None,
             thumbs_shown: HashSet::new(),
             thumb_active: None,
+            grid: Rc::new(VecModel::default()),
+            grid_for: None,
+            grid_shown: HashSet::new(),
+            grid_view: (0.0, 0.0, 0.0),
+            grid_range: (0, 0),
+            page_sel: Selection::default(),
             outlines: HashMap::new(),
             text: HashMap::new(),
             search_query: String::new(),
@@ -230,6 +247,12 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     st.tabs.apply(TabAction::SetPage(current));
     // one wanted set for both views: set_wanted replaces it, and the main pages render first
     for k in refresh_thumbs(ui, st, current) {
+        if wanted.insert(k) {
+            missing.push(k);
+        }
+    }
+
+    for k in refresh_grid(ui, st) {
         if wanted.insert(k) {
             missing.push(k);
         }
@@ -534,6 +557,66 @@ fn refresh_thumbs(ui: &MainWindow, st: &mut AppState, current: u16) -> Vec<PageK
                 let im = to_image(&p);
                 set(i, &|r| (r.image, r.loaded) = (im.clone(), true));
                 st.thumbs_shown.insert(i);
+            }
+            None => missing.push(key),
+        }
+    }
+    missing
+}
+
+/// Updates the organize grid (images of visible rows ± 1) and returns the keys still to render.
+fn refresh_grid(ui: &MainWindow, st: &mut AppState) -> Vec<PageKey> {
+    let Some(t) = st.tabs.active_tab() else { return Vec::new() };
+    let (doc, n) = (t.doc.id, t.doc.page_count);
+    let widest = t.doc.pages.iter().map(|p| p.width_pt).fold(1.0, f32::max);
+    let q = (render_scale(GRID_W / (widest * PX_PER_PT), ui.window().scale_factor()) * 4.0).round() as u16;
+    let (y, w, h) = st.grid_view;
+    let open = h > 0.0; // the grid reports height 0 while closed
+    if !open && st.grid_shown.is_empty() {
+        return Vec::new();
+    }
+    if st.grid_for != Some((doc, q)) {
+        if st.grid_for.map(|(d, _)| d) != Some(doc) {
+            st.page_sel.clear();
+            ui.set_selected_count(0);
+        }
+        st.grid_for = Some((doc, q));
+        st.grid_shown.clear();
+        let sel = st.page_sel.pages();
+        let row = |i| GridItem { index: i as i32, image: Image::default(), loaded: false, selected: sel.contains(&i) };
+        st.grid.set_vec((0..n).map(row).collect::<Vec<_>>());
+    }
+    let cols = ((w / GRID_STEP.0).floor() as usize).max(1);
+    let first_row = ((y / GRID_STEP.1).floor() as usize).saturating_sub(1);
+    let last_row = ((y + h) / GRID_STEP.1).ceil() as usize + 1;
+    let range = if open { (first_row * cols).min(n as usize) as u16..(last_row * cols).min(n as usize) as u16 } else { 0..0 };
+    if st.debug && open && st.grid_range != (range.start, range.end) {
+        eprintln!("grid: pages {}..{} of {n}", range.start, range.end);
+    }
+    st.grid_range = (range.start, range.end);
+    let set = |i: u16, f: &dyn Fn(&mut GridItem)| {
+        if let Some(mut r) = st.grid.row_data(i as usize) {
+            f(&mut r);
+            st.grid.set_row_data(i as usize, r);
+        }
+    };
+    for i in st.grid_shown.clone() {
+        if !range.contains(&i) {
+            set(i, &|r| (r.image, r.loaded) = (Image::default(), false));
+            st.grid_shown.remove(&i);
+        }
+    }
+    let mut missing = Vec::new();
+    for i in range {
+        if st.grid_shown.contains(&i) {
+            continue;
+        }
+        let key = PageKey { doc, page: i, scale_q: q, rot: Rotation::R0 };
+        match st.cache.get(&key) {
+            Some(p) => {
+                let im = to_image(&p);
+                set(i, &|r| (r.image, r.loaded) = (im.clone(), true));
+                st.grid_shown.insert(i);
             }
             None => missing.push(key),
         }
@@ -931,6 +1014,10 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             set_palette(ui, "");
             ui.invoke_open_palette();
         }
+        Organize if !ui.get_show_home() && st.borrow().tabs.active_tab().is_some() => {
+            ui.set_organize_open(true);
+            refresh(ui, st);
+        }
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
     }
 }
@@ -952,6 +1039,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     {
         let s = st.borrow();
         ui.set_thumbs(ModelRc::from(s.thumbs.clone()));
+        ui.set_grid(ModelRc::from(s.grid.clone()));
         ui.set_outline(ModelRc::from(s.outline_rows.clone()));
     }
 
@@ -995,6 +1083,24 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_navigate, |ui, st, p| goto_page(&ui, st, p as i64));
     on!(on_toggle_outline, |_ui, st, row| toggle_outline(&mut st.borrow_mut(), row as usize));
     on!(on_thumbs_viewport_changed, |ui, st| refresh(&ui, st));
+    on!(on_grid_viewport_changed, |ui, st, y, w, h| {
+        st.borrow_mut().grid_view = (y, w, h);
+        refresh(&ui, st);
+    });
+    on!(on_grid_click, |ui, st, i, toggle, range| {
+        let mut s = st.borrow_mut();
+        let old = s.page_sel.pages();
+        s.page_sel.click(i as u16, toggle, range);
+        let new = s.page_sel.pages();
+        for p in old.iter().chain(&new) {
+            if let Some(mut r) = s.grid.row_data(*p as usize) {
+                r.selected = new.contains(p);
+                s.grid.set_row_data(*p as usize, r);
+            }
+        }
+        ui.set_selected_count(new.len() as i32);
+    });
+    on!(on_grid_open, |ui, st, i| goto_page(&ui, st, i as i64));
     on!(on_pointer_down, |ui, st, page, x, y| {
         {
             let mut s = st.borrow_mut();
