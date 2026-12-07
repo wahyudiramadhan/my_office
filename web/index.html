@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Office — PDF</title>
+  <link data-trunk rel="rust" data-wasm-opt="z" />
+  <link data-trunk rel="copy-file" href="../vendor/pdfium/wasm/pdfium.js" />
+  <link data-trunk rel="copy-file" href="../vendor/pdfium/wasm/pdfium.wasm" />
+  <style>html, body { margin: 0; height: 100%; } #canvas { display: block; }</style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  <script>
+    const t0 = performance.now();
+    window.pick_pdf_file = () => document.getElementById("file").click();
+  </script>
+  <script src="pdfium.js" defer></script>
+  <script type="module">
+    // PDFium loads after the UI is up (it is the large download).
+    addEventListener("TrunkApplicationStarted", async () => {
+      const app = window.wasmBindings;
+      try { app.start(); } catch (e) { if (!String(e).includes("control flow")) throw e; }
+      const fit = () => app.resize(innerWidth, innerHeight);
+      fit();
+      addEventListener("resize", fit);
+      const pdfium = await PDFiumModule();
+      if (!app.initialize_pdfium_render(pdfium, app, false)) throw new Error("PDFium binding failed");
+      app.pdfium_ready();
+      console.log(`pdfium ready in ${Math.round(performance.now() - t0)} ms`);
+      document.getElementById("file").addEventListener("change", async (e) => {
+        const f = e.target.files[0];
+        if (f) app.open_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
+        e.target.value = "";
+      });
+    });
+  </script>
+</body>
+</html>

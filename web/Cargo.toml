@@ -1,0 +1,16 @@
+[package]
+name = "my-office-web"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# wasm32 only: on desktop this crate is empty, so `cargo test --workspace` does not build femtovg.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+pdf-core = { path = "../crates/pdf-core" }
+slint = { version = "1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }
+wasm-bindgen = "0.2"
+
+[build-dependencies]
+slint-build = "1"

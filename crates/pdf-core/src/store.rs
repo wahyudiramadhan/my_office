@@ -29,6 +29,7 @@ pub struct DocInfo {
 
 pub(crate) struct Entry {
     pub(crate) info: DocInfo,
+    key: PathBuf,
     pub(crate) doc: PdfDocument<'static>,
 }
 
@@ -61,6 +62,24 @@ impl DocStore {
         }
         // Whole file in memory: the document survives the source being changed or deleted.
         let bytes = std::fs::read(&canon).map_err(io)?;
+        self.load(canon.clone(), canon, bytes, password)
+    }
+
+    /// Opens a document already in memory (web: no filesystem). Same bytes + name → same DocId.
+    pub fn open_bytes(&mut self, name: &str, bytes: Vec<u8>, password: Option<&str>) -> Result<DocInfo, CoreError> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut h);
+        let key = PathBuf::from(format!("{name}#{}#{:x}", bytes.len(), h.finish()));
+        let _g = lock();
+        if let Some(e) = self.by_path.get(&key).and_then(|id| self.docs.get(id)) {
+            return Ok(e.info.clone());
+        }
+        self.load(key, PathBuf::from(name), bytes, password)
+    }
+
+    /// Caller holds `lock()`.
+    fn load(&mut self, key: PathBuf, path: PathBuf, bytes: Vec<u8>, password: Option<&str>) -> Result<DocInfo, CoreError> {
         let doc = pdfium().load_pdf_from_byte_vec(bytes, password).map_err(|e| match e {
             PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
                 if password.is_none() { CoreError::PasswordRequired } else { CoreError::WrongPassword }
@@ -79,16 +98,16 @@ impl DocStore {
             .filter(|t| !t.is_empty());
         let id = DocId(self.next_id);
         self.next_id += 1;
-        let info = DocInfo { id, path: canon.clone(), title, page_count: pages.len() as u16, pages };
-        self.by_path.insert(canon, id);
-        self.docs.insert(id, Entry { info: info.clone(), doc });
+        let info = DocInfo { id, path, title, page_count: pages.len() as u16, pages };
+        self.by_path.insert(key.clone(), id);
+        self.docs.insert(id, Entry { info: info.clone(), key, doc });
         Ok(info)
     }
 
     pub fn close(&mut self, id: DocId) -> Result<(), CoreError> {
         let _g = lock();
         let e = self.docs.remove(&id).ok_or(CoreError::UnknownDoc(id.0))?;
-        self.by_path.remove(&e.info.path);
+        self.by_path.remove(&e.key);
         Ok(())
     }
 

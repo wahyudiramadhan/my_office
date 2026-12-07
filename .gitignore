@@ -1,3 +1,4 @@
 .superpowers/
 target/
 vendor/pdfium/
+web/dist/

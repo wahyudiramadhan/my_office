@@ -105,3 +105,19 @@ fn document_survives_source_file_deletion() {
     std::fs::remove_file(&p).unwrap();
     assert_eq!(s.info(id).unwrap().page_count, 3);
 }
+
+#[test]
+fn open_bytes_matches_open_and_dedupes_same_content() {
+    let mut s = store();
+    let path = fixture("hello-3p.pdf");
+    let a = s.open(&path, None).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let b = s.open_bytes("hello-3p.pdf", bytes.clone(), None).unwrap();
+    assert_eq!((b.page_count, b.title.as_deref(), b.pages), (a.page_count, a.title.as_deref(), a.pages));
+    assert_eq!(b.path, Path::new("hello-3p.pdf"));
+    assert_eq!(s.open_bytes("hello-3p.pdf", bytes.clone(), None).unwrap().id, b.id);
+    s.close(b.id).unwrap();
+    assert_ne!(s.open_bytes("hello-3p.pdf", bytes, None).unwrap().id, b.id);
+    let enc = std::fs::read(fixture("encrypted.pdf")).unwrap();
+    assert!(matches!(s.open_bytes("e.pdf", enc, None), Err(CoreError::PasswordRequired)));
+}

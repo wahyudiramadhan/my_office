@@ -1,0 +1,22 @@
+import { Button, ScrollView } from "std-widgets.slint";
+
+export component WebWindow inherits Window {
+    title: "My Office — PDF (web)";
+    in property <string> status: "Loading PDFium…";
+    in property <image> page;
+    in property <bool> ready;
+    callback open-clicked();
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 8px;
+            Button { text: "Open PDF"; enabled: root.ready; clicked => { root.open-clicked(); } }
+            Text { text: root.status; vertical-alignment: center; }
+        }
+        ScrollView {
+            content-width: max(self.visible-width, img.width);
+            content-height: img.height;
+            img := Image { source: root.page; width: self.source.width * 1phx; height: self.source.height * 1phx; }
+        }
+    }
+}

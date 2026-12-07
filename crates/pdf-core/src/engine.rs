@@ -14,6 +14,10 @@ pub fn init(lib_dir: &Path) -> Result<(), CoreError> {
         return Ok(());
     }
     let missing = |e: &dyn std::fmt::Display| CoreError::LibraryMissing(format!("{}: {e}", lib_dir.display()));
+    // On wasm32 the PDFium module is loaded by JS (`initialize_pdfium_render`); lib_dir is unused.
+    #[cfg(target_arch = "wasm32")]
+    let bindings = Pdfium::bind_to_system_library().map_err(|e| missing(&e))?;
+    #[cfg(not(target_arch = "wasm32"))]
     let bindings = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(lib_dir))
         .map_err(|e| missing(&e))?;
     let _ = PDFIUM.set(Pdfium::new(bindings)); // cannot fail: set only under INIT lock

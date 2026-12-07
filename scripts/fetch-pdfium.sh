@@ -19,3 +19,14 @@ fetch() { # <platform> <archive-name> <path of library inside archive>
 fetch mac-arm64 pdfium-mac-arm64 lib/libpdfium.dylib
 fetch mac-x64   pdfium-mac-x64   lib/libpdfium.dylib
 fetch win-x64   pdfium-win-x64   bin/pdfium.dll
+
+# Web build: paulocoutinhox/pdfium-lib (MIT) — bblanchon's wasm heap cannot grow (pdfium-render README).
+# 7623 is the closest release at or above API level 7543.
+WASM_DEST="$ROOT/vendor/pdfium/wasm"
+if [ -f "$WASM_DEST/pdfium.wasm" ]; then echo "skip wasm (exists)"; else
+  tmp="$(mktemp -d)"
+  curl -fsSL "https://github.com/paulocoutinhox/pdfium-lib/releases/download/7623/wasm.tgz" -o "$tmp/a.tgz"
+  tar -xzf "$tmp/a.tgz" -C "$tmp" release/node/pdfium.js release/node/pdfium.wasm
+  mkdir -p "$WASM_DEST"; mv "$tmp"/release/node/pdfium.{js,wasm} "$WASM_DEST/"; rm -rf "$tmp"
+  echo "ok wasm"
+fi
