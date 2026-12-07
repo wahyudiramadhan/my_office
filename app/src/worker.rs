@@ -130,11 +130,13 @@ impl Worker {
         }
     }
 
+    /// A `Render` whose key is not in the current wanted set is dropped without a response; call `set_wanted` first.
     pub fn send(&self, r: Request) {
         lock(&self.shared.queue).push_back(r);
         self.shared.cv.notify_one();
     }
 
+    /// Replaces the wanted set; queued `Render`s outside it are dropped without a response.
     pub fn set_wanted(&self, keys: HashSet<PageKey>) {
         *lock(&self.shared.wanted) = keys;
     }

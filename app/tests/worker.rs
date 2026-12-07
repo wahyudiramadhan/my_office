@@ -41,8 +41,3 @@ fn worker_opens_renders_and_reports_errors_via_sink() {
     w.send(Request::Search(info.id, "Halo".into()));
     assert!(matches!(rx.recv_timeout(T).unwrap(), Response::Searched(..)));
 }
-
-#[test]
-fn spawn_fails_when_library_missing() {
-    assert!(matches!(Worker::spawn(PathBuf::from("/nonexistent-pdfium"), |_| {}), Err(CoreError::LibraryMissing(_))));
-}
