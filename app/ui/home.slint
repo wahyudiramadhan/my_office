@@ -287,7 +287,8 @@ export component Home inherits Rectangle {
         y: new-btn.y + new-btn.height + 4px;
         width: 208px;
         Rectangle {
-            background: Palette.control-background;
+            // control-background is translucent in Fluent; the menu must hide what is behind it
+            background: Palette.background;
             border-radius: 6px;
             border-width: 1px;
             border-color: Palette.border;

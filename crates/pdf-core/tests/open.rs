@@ -29,6 +29,20 @@ fn blank_a4_pdf_opens_with_one_a4_page() {
 }
 
 #[test]
+fn blank_a4_pdf_is_unique_per_call_and_has_a_valid_xref() {
+    let (a, b) = (pdf_core::blank_a4_pdf().unwrap(), pdf_core::blank_a4_pdf().unwrap());
+    assert_ne!(a, b);
+    let text = String::from_utf8(a.clone()).unwrap();
+    let xref = text.find("\nxref\n").unwrap() + 1;
+    assert!(text.ends_with(&format!("startxref\n{xref}\n%%EOF\n")));
+    for (n, line) in text[xref..].lines().skip(3).take(3).enumerate() {
+        let off: usize = line[..10].parse().unwrap();
+        assert!(text[off..].starts_with(&format!("{} 0 obj", n + 1)), "object {} offset", n + 1);
+    }
+    assert_eq!(lopdf::Document::load_mem(&a).unwrap().get_pages().len(), 1);
+}
+
+#[test]
 fn open_missing_file_is_not_found() {
     let r = store().open(&fixture("tidak-ada.pdf"), None);
     assert!(matches!(r, Err(CoreError::NotFound(_))), "{r:?}");

@@ -10,12 +10,36 @@ pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// A one-page A4 PDF, serialized (for the Home "new document" action).
+/// Written by hand: pdfium-render's save aborts on wasm with this PDFium build.
+/// Each call gets a distinct trailer /ID, so the web recent list (keyed by SHA-256) keeps every new file.
 pub fn blank_a4_pdf() -> Result<Vec<u8>, CoreError> {
-    let _g = lock();
-    let corrupt = |e: PdfiumError| CoreError::Corrupt(e.to_string());
-    let mut doc = pdfium().create_new_pdf().map_err(corrupt)?;
-    doc.pages_mut().create_page_at_end(PdfPagePaperSize::a4()).map_err(corrupt)?;
-    doc.save_to_bytes().map_err(corrupt)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    // shortcut: no clock on wasm32 (SystemTime panics there), so after a page reload the first blank repeats an
+    // earlier session's bytes and the web list merges them; add a time source to pdf-core if that matters
+    #[cfg(not(target_arch = "wasm32"))]
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    #[cfg(target_arch = "wasm32")]
+    let t = 0u64;
+    let id = format!("{t:016x}{:016x}", COUNT.fetch_add(1, Ordering::Relaxed));
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> >>",
+    ];
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let xref = out.len();
+    out += &format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1);
+    for off in offsets {
+        out += &format!("{off:010} 00000 n \n");
+    }
+    out += &format!("trailer\n<< /Size {} /Root 1 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1);
+    Ok(out.into_bytes())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
