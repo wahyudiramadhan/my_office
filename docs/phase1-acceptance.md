@@ -21,3 +21,14 @@ Jalankan `cargo run -p my-office -- crates/pdf-core/tests/fixtures/outline.pdf`.
 - [ ] Thumbnail halaman aktif diberi border aksen dan ikut ter-scroll saat halaman berganti; klik thumbnail lompat ke halaman itu.
 - [ ] File tanpa outline (`hello-3p.pdf`): panel outline tidak tampil.
 - [ ] File 600 halaman dari perf test: scroll thumbnail halus, RAM < 1 GB (Activity Monitor / Task Manager).
+
+### Task 10 — Seleksi, salin, dan pencarian
+
+Jalankan `cargo run -p my-office -- crates/pdf-core/tests/fixtures/hello-3p.pdf`.
+
+- [ ] Seleksi "Dunia halaman" di halaman landscape (halaman 2) dengan drag, Ctrl/Cmd+C, lalu tempel di editor lain → teks sama. Kursor berubah jadi kursor teks di atas teks.
+- [ ] Ctrl/Cmd+F, ketik "halaman" → status "3 results"; Enter / Shift+Enter (atau tombol ▼ / ▲) berpindah hasil dan berputar dari terakhir ke pertama; hit aktif oranye, hit lain kuning.
+- [ ] Putar 90° (Ctrl/Cmd+R) → highlight hasil cari dan seleksi tetap pas di atas teks.
+- [ ] Escape menutup bar pencarian dan menghapus highlight.
+- [ ] `crates/pdf-core/tests/fixtures/scan-1p.pdf`: cari apa saja → status "This document has no searchable text", tanpa error.
+- [ ] Debug: `MYOFFICE_DEBUG=1 MYOFFICE_DEBUG_SEARCH=halaman cargo run -p my-office -- crates/pdf-core/tests/fixtures/hello-3p.pdf` mencetak `search "halaman": 3 hits`.

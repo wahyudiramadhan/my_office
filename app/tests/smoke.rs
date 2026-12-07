@@ -35,3 +35,28 @@ fn choosing_a_theme_reports_it_to_rust() {
     slint::platform::update_timers_and_animations(); // `changed` handlers run deferred
     assert_eq!(*got.borrow(), "dark");
 }
+
+#[test]
+fn find_opens_search_bar_and_close_reports_to_rust() {
+    use std::{cell::Cell, rc::Rc};
+    i_slint_backend_testing::init_no_event_loop();
+    let w = my_office::MainWindow::new().unwrap();
+    assert!(!w.get_search_open());
+    w.invoke_open_search();
+    assert!(w.get_search_open());
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    w.on_search_closed(move || c.set(true));
+    w.set_search_query("halaman".into());
+    press_escape(&w);
+    assert!(closed.get() && !w.get_search_open());
+}
+
+/// Escape in the search field closes the bar.
+fn press_escape(w: &my_office::MainWindow) {
+    use slint::ComponentHandle;
+    use slint::platform::{Key, WindowEvent};
+    let k = slint::SharedString::from(Key::Escape);
+    w.window().dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
+    w.window().dispatch_event(WindowEvent::KeyReleased { text: k });
+}

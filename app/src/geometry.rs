@@ -11,6 +11,17 @@ pub fn rotate_rect(r: RectPt, page: PageSize, rot: Rotation) -> RectPt {
     }
 }
 
+/// Inverse of `rotate_rect` for a point: viewer-rotated pt -> R0 displayed pt.
+pub fn unrotate_point(p: (f32, f32), page: PageSize, rot: Rotation) -> (f32, f32) {
+    let (pw, ph) = (page.width_pt, page.height_pt);
+    match rot {
+        Rotation::R0 => p,
+        Rotation::R90 => (p.1, ph - p.0),
+        Rotation::R180 => (pw - p.0, ph - p.1),
+        Rotation::R270 => (pw - p.1, p.0),
+    }
+}
+
 /// Nearest run to `p` within 4 pt (distance 0 when inside).
 pub fn run_at(runs: &[TextRun], p: (f32, f32)) -> Option<usize> {
     let dist = |r: &RectPt| {
@@ -75,6 +86,16 @@ mod tests {
         let r270 = rotate_rect(rotate_rect(rotate_rect(r, A4, Rotation::R90),
             PageSize { width_pt: 842.0, height_pt: 595.0 }, Rotation::R90), A4, Rotation::R90);
         assert_eq!(rotate_rect(r, A4, Rotation::R270), r270);
+    }
+
+    #[test]
+    fn unrotate_point_inverts_rotate_rect() {
+        for rot in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
+            for p in [(0.0, 0.0), (10.0, 20.0), (595.0, 842.0), (300.5, 7.25)] {
+                let r = rotate_rect(RectPt { x: p.0, y: p.1, w: 0.0, h: 0.0 }, A4, rot);
+                assert_eq!(unrotate_point((r.x, r.y), A4, rot), p, "{rot:?} {p:?}");
+            }
+        }
     }
 
     #[test]

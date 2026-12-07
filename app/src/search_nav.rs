@@ -38,6 +38,20 @@ impl SearchNav {
     }
 }
 
+/// Whether a document has any text: Some(true) once a page has runs, Some(false) when every
+/// page is known and empty, None while unknown. `page(i)` is Some(has runs) for a loaded text layer.
+pub fn doc_has_text(page_count: u16, page: impl Fn(u16) -> Option<bool>) -> Option<bool> {
+    let mut all_known = true;
+    for i in 0..page_count {
+        match page(i) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => all_known = false,
+        }
+    }
+    all_known.then_some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,6 +65,13 @@ mod tests {
             hits: vec![SearchHit { page: 0, rects: vec![r(1.0), r(2.0)] }, SearchHit { page: 2, rects: vec![r(3.0)] }],
             truncated: false,
         }
+    }
+
+    #[test]
+    fn doc_has_text_needs_one_page_with_text_or_all_pages_empty() {
+        assert_eq!(doc_has_text(3, |i| (i == 1).then_some(true)), Some(true));
+        assert_eq!(doc_has_text(3, |i| (i < 2).then_some(false)), None);
+        assert_eq!(doc_has_text(3, |_| Some(false)), Some(false));
     }
 
     #[test]

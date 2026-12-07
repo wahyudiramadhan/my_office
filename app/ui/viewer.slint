@@ -10,8 +10,25 @@ export struct PageItem {
     loaded: bool,
 }
 
+export struct HighlightRect {
+    page: int,
+    // content coordinates (page position already added), like PageItem
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    kind: int, // 0 hit, 1 active hit, 2 selection
+}
+
 export component DocumentView inherits Rectangle {
     in property <[PageItem]> pages;
+    in property <[HighlightRect]> highlights;
+    // pointer is over a text run: show the text cursor
+    in property <bool> over-text;
+    // page index and position in px relative to the page's top-left corner
+    callback pointer-down(int, length, length);
+    callback pointer-move(int, length, length);
+    callback pointer-up();
     in property <length> content-width;
     in property <length> content-height;
     in-out property <length> scroll-y;
@@ -52,6 +69,26 @@ export component DocumentView inherits Rectangle {
                 image-fit: fill;
                 visible: p.loaded;
             }
+            TouchArea {
+                mouse-cursor: root.over-text ? MouseCursor.text : MouseCursor.default;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        root.pointer-down(p.index, self.mouse-x, self.mouse-y);
+                    } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                        root.pointer-up();
+                    } else if e.kind == PointerEventKind.move {
+                        root.pointer-move(p.index, self.mouse-x, self.mouse-y);
+                    }
+                }
+            }
+        }
+
+        for h in root.highlights: Rectangle {
+            x: h.x + max(0px, (sv.visible-width - root.content-width) / 2);
+            y: h.y;
+            width: h.w;
+            height: h.h;
+            background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : #3584e459;
         }
     }
 
@@ -144,5 +181,66 @@ export component StatusBar inherits Rectangle {
     // LineEdit.text is in-out, so typing breaks the binding; re-sync on page changes.
     changed page => {
         le.text = root.page;
+    }
+}
+
+export component SearchBar inherits Rectangle {
+    in-out property <string> query <=> input.text;
+    in property <string> status;
+    callback query-changed(string);
+    callback next();
+    callback prev();
+    callback close();
+
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    background: Palette.alternate-background;
+    FocusScope {
+        // Enter is LineEdit's `accepted`; Shift+Enter and Escape are taken before it
+        capture-key-pressed(e) => {
+            if e.text == Key.Return && e.modifiers.shift {
+                root.prev();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 4px;
+            alignment: start;
+            input := LineEdit {
+                width: 240px;
+                placeholder-text: @tr("Search");
+                accessible-label: @tr("Search text");
+                edited(t) => { root.query-changed(t); }
+                accepted => { root.next(); }
+            }
+            Button {
+                text: "▲";
+                accessible-label: @tr("Previous result");
+                clicked => { root.prev(); }
+            }
+            Button {
+                text: "▼";
+                accessible-label: @tr("Next result");
+                clicked => { root.next(); }
+            }
+            Text {
+                vertical-alignment: center;
+                text: root.status;
+            }
+            Button {
+                text: "✕";
+                accessible-label: @tr("Close search");
+                clicked => { root.close(); }
+            }
+        }
     }
 }

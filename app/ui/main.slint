@@ -1,8 +1,8 @@
 import { Palette } from "std-widgets.slint";
-import { DocumentView, PageItem, StatusBar, Toolbar } from "viewer.slint";
+import { DocumentView, HighlightRect, PageItem, SearchBar, StatusBar, Toolbar } from "viewer.slint";
 import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
 
-export { OutlineRow, PageItem, ThumbItem }
+export { HighlightRect, OutlineRow, PageItem, ThumbItem }
 
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.
@@ -17,6 +17,27 @@ export component MainWindow inherits Window {
     in-out property <length> scroll-y <=> view.scroll-y;
     out property <length> view-width <=> view.visible-width;
     out property <length> view-height <=> view.visible-height;
+    in property <[HighlightRect]> highlights <=> view.highlights;
+    in property <bool> over-text <=> view.over-text;
+    callback pointer-down(int, length, length);
+    callback pointer-move <=> view.pointer-move;
+    callback pointer-up <=> view.pointer-up;
+
+    in-out property <bool> search-open;
+    // 0 nothing to show, 1 "{search-count} results", 2 no searchable text
+    in property <int> search-state;
+    in property <string> search-count;
+    in-out property <string> search-query <=> search.query;
+    callback search-query-changed <=> search.query-changed;
+    callback search-next <=> search.next;
+    callback search-prev <=> search.prev;
+    callback search-closed();
+
+    public function open-search() {
+        root.search-open = true;
+        search.focus-input();
+    }
+
     in property <int> page <=> status.page;
     in property <int> page-count <=> status.page-count;
     in property <int> zoom-percent <=> status.zoom-percent;
@@ -62,7 +83,25 @@ export component MainWindow inherits Window {
                 sidebar := Sidebar {
                     width: 152px;
                 }
-                view := DocumentView { }
+                VerticalLayout {
+                    search := SearchBar {
+                        visible: root.search-open;
+                        height: root.search-open ? self.preferred-height : 0px;
+                        status: root.search-state == 1 ? @tr("{} results", root.search-count)
+                            : root.search-state == 2 ? @tr("This document has no searchable text") : "";
+                        close => {
+                            root.search-open = false;
+                            keys.focus();
+                            root.search-closed();
+                        }
+                    }
+                    view := DocumentView {
+                        pointer-down(p, x, y) => {
+                            keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
+                            root.pointer-down(p, x, y);
+                        }
+                    }
+                }
             }
             status := StatusBar {
                 goto-page(n) => {

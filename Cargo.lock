@@ -2901,6 +2901,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 name = "my-office"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "dirs",
  "i-slint-backend-testing",
  "pdf-core",
@@ -2908,6 +2909,16 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "my-office-web"
+version = "0.1.0"
+dependencies = [
+ "pdf-core",
+ "slint",
+ "slint-build",
+ "wasm-bindgen",
 ]
 
 [[package]]

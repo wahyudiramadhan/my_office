@@ -1,28 +1,35 @@
 use crate::{
+    geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
         PAGE_GAP, PX_PER_PT,
     },
     page_cache::{PageCache, PageKey, DEFAULT_BUDGET},
+    search_nav::{doc_has_text, SearchNav},
     shortcuts::{resolve, Shortcut},
     tabs::{Tab, TabAction, Tabs},
     worker::{Request, Response, Worker},
     sidebar::{flatten_outline, toggle_row},
-    MainWindow, OutlineRow, PageItem, ThumbItem,
+    HighlightRect, MainWindow, OutlineRow, PageItem, ThumbItem,
 };
-use pdf_core::{DocId, OutlineItem, RenderedPage, Rotation};
+use pdf_core::{DocId, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
 const ZOOM_DEBOUNCE: Duration = Duration::from_millis(150);
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Thumbnail width in logical px (the box in sidebar.slint).
 const THUMB_W: f32 = 120.0;
+
+/// (gen, doc, rotation, zoom, content w, content h, visible pages) as f32 bits.
+type HlSig = (u64, DocId, Rotation, u32, u32, u32, Vec<u16>);
 
 pub struct AppState {
     pub worker: Option<Worker>,
@@ -57,6 +64,22 @@ pub struct AppState {
     thumb_active: Option<u16>,
     /// Outline per document with its expanded index paths.
     outlines: HashMap<DocId, (Vec<OutlineItem>, HashSet<Vec<usize>>)>,
+    /// Text layer per page; None while requested.
+    text: HashMap<(DocId, u16), Option<Arc<Vec<TextRun>>>>,
+    /// Query in the search bar and the document it was sent for; responses for anything else are stale.
+    search_query: String,
+    search_doc: Option<DocId>,
+    search: SearchNav,
+    search_timer: Timer,
+    /// MYOFFICE_DEBUG_SEARCH: query run once the document opens; the hit count goes to stderr.
+    debug_search: Option<String>,
+    /// (doc, page, anchor run, focus run), within one page.
+    selection: Option<(DocId, u16, usize, usize)>,
+    dragging: bool,
+    /// Bumped when search hits or the selection change; part of `hl_sig`.
+    hl_gen: u64,
+    /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
+    hl_sig: Option<HlSig>,
 }
 
 impl AppState {
@@ -86,6 +109,16 @@ impl AppState {
             thumbs_shown: HashSet::new(),
             thumb_active: None,
             outlines: HashMap::new(),
+            text: HashMap::new(),
+            search_query: String::new(),
+            search_doc: None,
+            search: SearchNav::default(),
+            search_timer: Timer::default(),
+            debug_search: std::env::var("MYOFFICE_DEBUG_SEARCH").ok().filter(|q| !q.is_empty()),
+            selection: None,
+            dragging: false,
+            hl_gen: 0,
+            hl_sig: None,
         }
     }
 }
@@ -166,6 +199,14 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
         }
     }
     st.shown = shown;
+    if let Some(w) = &st.worker {
+        for &i in &vis {
+            st.text.entry((doc, i)).or_insert_with(|| {
+                w.send(Request::TextLayer(doc, i));
+                None
+            });
+        }
+    }
 
     let prev = st.tabs.active_tab().map_or(0, |t| t.page);
     let current = page_after_scroll(prev, st.jump_target, st.scroll_y, &l, st.vh);
@@ -191,12 +232,99 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     }
 
     ui.set_pages(ModelRc::new(VecModel::from(items)));
+    let sig = (st.hl_gen, doc, rot, zoom.to_bits(), l.content_w.to_bits(), l.content_h.to_bits(), vis);
+    if st.hl_sig.as_ref() != Some(&sig) {
+        ui.set_highlights(ModelRc::new(VecModel::from(highlights(st, &l, &sig.6, zoom))));
+        st.hl_sig = Some(sig);
+    }
     ui.set_content_width(l.content_w);
     ui.set_content_height(l.content_h);
     ui.set_page(current as i32 + 1);
     ui.set_page_count(page_count as i32);
     ui.set_zoom_percent((zoom * 100.0).round() as i32);
     restart_timer
+}
+
+/// Search hits and the selection on the visible pages, in content px.
+fn highlights(st: &AppState, l: &Layout, vis: &[u16], zoom: f32) -> Vec<HighlightRect> {
+    let Some(t) = st.tabs.active_tab() else { return Vec::new() };
+    let (doc, sc) = (t.doc.id, PX_PER_PT * zoom);
+    let mut out = Vec::new();
+    let mut push = |page: u16, r, kind| {
+        let (Some(p), Some(&size)) = (l.placed.iter().find(|p| p.index == page), t.doc.pages.get(page as usize)) else {
+            return;
+        };
+        let r = rotate_rect(r, size, t.rotation);
+        out.push(HighlightRect { page: page as i32, x: p.x + r.x * sc, y: p.y + r.y * sc, w: r.w * sc, h: r.h * sc, kind });
+    };
+    if let (Some(res), true) = (&st.search.result, st.search_doc == Some(doc)) {
+        // numbered like SearchNav: every rect of every hit, in order
+        let rects = res.hits.iter().flat_map(|h| h.rects.iter().map(move |r| (h.page, *r)));
+        for (n, (page, r)) in rects.enumerate() {
+            if vis.contains(&page) {
+                push(page, r, if n == st.search.current { 1 } else { 0 });
+            }
+        }
+    }
+    if let Some((d, page, a, b)) = st.selection.filter(|s| s.0 == doc && vis.contains(&s.1)) {
+        if let Some(Some(runs)) = st.text.get(&(d, page)) {
+            for run in runs.iter().take(a.max(b) + 1).skip(a.min(b)) {
+                push(page, run.rect, 2);
+            }
+        }
+    }
+    out
+}
+
+/// Sets the search status: hit count, or "no searchable text" when nothing matched and no page has text.
+fn update_search_status(ui: &MainWindow, st: &AppState) {
+    let Some(res) = &st.search.result else {
+        ui.set_search_state(0);
+        return;
+    };
+    ui.set_search_count(if res.truncated { "1000+".into() } else { res.hits.len().to_string().into() });
+    let no_text = res.hits.is_empty()
+        && st.search_doc.and_then(|d| {
+            let n = st.tabs.tabs.iter().find(|t| t.doc.id == d)?.doc.page_count;
+            doc_has_text(n, |i| st.text.get(&(d, i)).and_then(|o| o.as_ref()).map(|r| !r.is_empty()))
+        }) == Some(false);
+    ui.set_search_state(if no_text { 2 } else { 1 });
+    if st.debug {
+        eprintln!("search status: state {}, count {}", ui.get_search_state(), ui.get_search_count());
+    }
+}
+
+/// Zero hits: the "no searchable text" status needs every page's text layer, so request the missing ones.
+fn request_all_text(st: &mut AppState, doc: DocId) {
+    let (Some(w), Some(t)) = (&st.worker, st.tabs.tabs.iter().find(|t| t.doc.id == doc)) else { return };
+    if doc_has_text(t.doc.page_count, |i| st.text.get(&(doc, i)).and_then(|o| o.as_ref()).map(|r| !r.is_empty())) == Some(true) {
+        return;
+    }
+    for i in 0..t.doc.page_count {
+        st.text.entry((doc, i)).or_insert_with(|| {
+            w.send(Request::TextLayer(doc, i));
+            None
+        });
+    }
+}
+
+fn clear_search(st: &mut AppState) {
+    st.search_timer.stop();
+    st.search = SearchNav::default();
+    st.search_doc = None;
+    st.hl_gen += 1;
+}
+
+/// Drops the text layers, search and selection of a closed document.
+pub fn forget_doc(st: &mut AppState, id: DocId) {
+    st.text.retain(|k, _| k.0 != id);
+    if st.search_doc == Some(id) {
+        clear_search(st);
+    }
+    if st.selection.is_some_and(|s| s.0 == id) {
+        st.selection = None;
+        st.hl_gen += 1;
+    }
 }
 
 /// Updates the thumbnail rows (images of visible rows, active marker) and returns the keys still to render.
@@ -300,6 +428,13 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 if let Some(w) = &s.worker {
                     w.send(Request::Outline(info.id));
                 }
+                // goes through the search bar's own path, so the status logic runs too
+                if let (Some(w), Some(q)) = (&s.worker, s.debug_search.clone()) {
+                    w.send(Request::Search(info.id, q.clone()));
+                    (s.search_query, s.search_doc) = (q.clone(), Some(info.id));
+                    ui.set_search_query(q.into());
+                    ui.set_search_open(true);
+                }
                 s.tabs.apply(TabAction::Open(info));
                 s.scroll_y = 0.0;
                 ui.set_scroll_y(0.0);
@@ -338,10 +473,123 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 eprintln!("cannot read outline: {e}");
                 return;
             }
-            _ => return,
+            Response::TextLayer(id, page, res) => {
+                if !s.tabs.tabs.iter().any(|t| t.doc.id == id) {
+                    return; // closed meanwhile
+                }
+                let runs = res.unwrap_or_else(|e| {
+                    eprintln!("cannot read text of page {page}: {e}");
+                    Arc::default() // kept empty so it is not requested again
+                });
+                if s.debug {
+                    eprintln!("text layer: page {page}, {} runs", runs.len());
+                }
+                s.text.insert((id, page), Some(runs));
+                if s.search_doc == Some(id) && s.search.result.as_ref().is_some_and(|r| r.hits.is_empty()) {
+                    update_search_status(ui, &s);
+                }
+                return;
+            }
+            Response::Searched(id, q, res) => {
+                if s.debug_search.as_deref() == Some(q.as_str()) {
+                    s.debug_search = None;
+                    match &res {
+                        Ok(r) => eprintln!("search {q:?}: {} hits", r.hits.len()),
+                        Err(e) => eprintln!("search {q:?} failed: {e}"),
+                    }
+                }
+                if s.search_doc != Some(id) || s.search_query != q {
+                    return; // stale: the query or document changed since it was sent
+                }
+                match res {
+                    Ok(r) => {
+                        let empty = r.hits.is_empty();
+                        s.search.set_result(q, r);
+                        if empty {
+                            request_all_text(&mut s, id);
+                        }
+                        update_search_status(ui, &s);
+                    }
+                    Err(e) => {
+                        eprintln!("search failed: {e}");
+                        return;
+                    }
+                }
+                drop(s);
+                show_hit(ui, st);
+                return;
+            }
         }
     }
     refresh(ui, st);
+}
+
+/// Scrolls the current search hit into view (a third down the viewport) and redraws the highlights.
+fn show_hit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
+    {
+        let s = &mut *st.borrow_mut();
+        s.hl_gen += 1;
+        if let Some((p, r)) = s.search.current_hit() {
+            s.tabs.apply(TabAction::SetPage(p));
+            if let Some(t) = s.tabs.active_tab() {
+                let l = layout_of(t, s.vw, s.vh);
+                if let (Some(q), Some(&size)) = (l.placed.iter().find(|q| q.index == p), t.doc.pages.get(p as usize)) {
+                    let r = rotate_rect(r, size, t.rotation);
+                    let y = q.y + r.y * PX_PER_PT * zoom_of(t, s.vw, s.vh) - s.vh / 3.0;
+                    s.scroll_y = y.clamp(0.0, (l.content_h - s.vh).max(0.0));
+                    s.jump_target = Some(s.scroll_y);
+                    ui.set_scroll_y(s.scroll_y);
+                }
+            }
+        }
+    }
+    refresh(ui, st);
+}
+
+fn search_query_changed(ui: &MainWindow, st: &Rc<RefCell<AppState>>, q: String) {
+    let mut s = st.borrow_mut();
+    let doc = s.tabs.active_tab().map(|t| t.doc.id);
+    s.search_query = q.clone();
+    if q.trim().is_empty() || doc.is_none() {
+        clear_search(&mut s);
+        update_search_status(ui, &s);
+        drop(s);
+        refresh(ui, st);
+        return;
+    }
+    s.search_doc = doc;
+    let w = Rc::downgrade(st);
+    s.search_timer.start(TimerMode::SingleShot, SEARCH_DEBOUNCE, move || {
+        let Some(st) = w.upgrade() else { return };
+        let s = st.borrow();
+        if let (Some(w), Some(d)) = (&s.worker, s.search_doc) {
+            w.send(Request::Search(d, q.clone()));
+        }
+    });
+}
+
+/// Page point under the pointer: (doc, page, pt in the unrotated displayed page).
+fn page_point(s: &AppState, page: i32, x: f32, y: f32) -> Option<(DocId, u16, (f32, f32))> {
+    let t = s.tabs.active_tab()?;
+    let i = u16::try_from(page).ok()?;
+    let size = *t.doc.pages.get(i as usize)?;
+    let sc = PX_PER_PT * zoom_of(t, s.vw, s.vh);
+    Some((t.doc.id, i, unrotate_point((x / sc, y / sc), size, t.rotation)))
+}
+
+fn run_under(s: &AppState, page: i32, x: f32, y: f32) -> Option<(DocId, u16, usize)> {
+    let (d, i, p) = page_point(s, page, x, y)?;
+    run_at(s.text.get(&(d, i))?.as_ref()?, p).map(|r| (d, i, r))
+}
+
+fn copy_selection(st: &AppState) -> bool {
+    let Some((d, page, a, b)) = st.selection else { return false };
+    let Some(Some(runs)) = st.text.get(&(d, page)) else { return false };
+    let text = selected_text(runs, a, b);
+    if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+        eprintln!("cannot copy to the clipboard: {e}");
+    }
+    true
 }
 
 /// Changes the active tab, keeping the viewport centre when the zoom moves.
@@ -449,6 +697,48 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_navigate, |ui, st, p| goto_page(&ui, st, p as i64));
     on!(on_toggle_outline, |_ui, st, row| toggle_outline(&mut st.borrow_mut(), row as usize));
     on!(on_thumbs_viewport_changed, |ui, st| refresh(&ui, st));
+    on!(on_pointer_down, |ui, st, page, x, y| {
+        {
+            let mut s = st.borrow_mut();
+            let sel = run_under(&s, page, x, y).map(|(d, i, r)| (d, i, r, r));
+            s.dragging = true;
+            if sel == s.selection {
+                return;
+            }
+            s.selection = sel;
+            s.hl_gen += 1;
+        }
+        refresh(&ui, st);
+    });
+    on!(on_pointer_move, |ui, st, page, x, y| {
+        {
+            let s = &mut *st.borrow_mut();
+            let hit = run_under(s, page, x, y);
+            ui.set_over_text(hit.is_some());
+            // the page where the drag started grabs the pointer, so `page` stays that page
+            let (true, Some((d, i, r)), Some(sel)) = (s.dragging, hit, s.selection.as_mut()) else { return };
+            if (sel.0, sel.1) != (d, i) || sel.3 == r {
+                return;
+            }
+            sel.3 = r;
+            s.hl_gen += 1;
+        }
+        refresh(&ui, st);
+    });
+    on!(on_pointer_up, |_ui, st| st.borrow_mut().dragging = false);
+    on!(on_search_query_changed, |ui, st, q| search_query_changed(&ui, st, q.into()));
+    on!(on_search_next, |ui, st| {
+        st.borrow_mut().search.next();
+        show_hit(&ui, st);
+    });
+    on!(on_search_prev, |ui, st| {
+        st.borrow_mut().search.prev();
+        show_hit(&ui, st);
+    });
+    on!(on_search_closed, |ui, st| {
+        ui.set_search_query("".into());
+        search_query_changed(&ui, st, String::new());
+    });
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         let Some((p, n)) = current_page(st) else { return false };
         let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
@@ -461,7 +751,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::PagePrev) => goto_page(&ui, st, step_page(p as u16, mode, -1)),
             Some(Shortcut::PageFirst) => goto_page(&ui, st, 0),
             Some(Shortcut::PageLast) => goto_page(&ui, st, n - 1),
-            // Open/Find/CloseTab/NextTab/Copy arrive with Tasks 9–11.
+            Some(Shortcut::Find) => ui.invoke_open_search(),
+            Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
+            // Open/CloseTab/NextTab arrive with Task 11.
             _ => return false,
         }
         true
