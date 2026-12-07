@@ -14,6 +14,8 @@ pub enum CoreError {
     UnknownDoc(u64),
     #[error("page {page} out of range (count {count})")]
     PageOutOfRange { page: u16, count: u16 },
+    #[error("invalid edit: {0}")]
+    InvalidEdit(String),
     #[error("I/O error: {0}")]
     Io(String),
 }

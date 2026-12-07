@@ -1,4 +1,4 @@
-use crate::{engine::pdfium, CoreError};
+use crate::{edit::History, engine::pdfium, CoreError};
 use pdfium_render::prelude::*;
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex};
 
@@ -64,6 +64,42 @@ pub(crate) struct Entry {
     pub(crate) info: DocInfo,
     key: PathBuf,
     pub(crate) doc: PdfDocument<'static>,
+    /// What `doc` was loaded from (= what Save writes).
+    pub(crate) bytes: Vec<u8>,
+    /// Kept so every reopen (edit, undo, redo) of an encrypted doc works.
+    pub(crate) password: Option<String>,
+    pub(crate) history: History,
+}
+
+pub(crate) fn pdf_err(password: Option<&str>) -> impl Fn(PdfiumError) -> CoreError + '_ {
+    move |e| match e {
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+            if password.is_none() { CoreError::PasswordRequired } else { CoreError::WrongPassword }
+        }
+        e => CoreError::Corrupt(e.to_string()),
+    }
+}
+
+/// Opens `bytes` and reads its info. Caller holds `lock()`.
+pub(crate) fn read_doc(
+    id: DocId,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    password: Option<&str>,
+) -> Result<(PdfDocument<'static>, DocInfo), CoreError> {
+    let doc = pdfium().load_pdf_from_byte_vec(bytes, password).map_err(pdf_err(password))?;
+    let pages: Vec<PageSize> = doc
+        .pages()
+        .iter()
+        .map(|p| PageSize { width_pt: p.width().value, height_pt: p.height().value })
+        .collect();
+    let title = doc
+        .metadata()
+        .get(PdfDocumentMetadataTagType::Title)
+        .map(|t| t.value().to_string())
+        .filter(|t| !t.is_empty());
+    let info = DocInfo { id, path, title, page_count: pages.len() as u16, pages };
+    Ok((doc, info))
 }
 
 pub struct DocStore {
@@ -113,27 +149,12 @@ impl DocStore {
 
     /// Caller holds `lock()`.
     fn load(&mut self, key: PathBuf, path: PathBuf, bytes: Vec<u8>, password: Option<&str>) -> Result<DocInfo, CoreError> {
-        let doc = pdfium().load_pdf_from_byte_vec(bytes, password).map_err(|e| match e {
-            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
-                if password.is_none() { CoreError::PasswordRequired } else { CoreError::WrongPassword }
-            }
-            e => CoreError::Corrupt(e.to_string()),
-        })?;
-        let pages: Vec<PageSize> = doc
-            .pages()
-            .iter()
-            .map(|p| PageSize { width_pt: p.width().value, height_pt: p.height().value })
-            .collect();
-        let title = doc
-            .metadata()
-            .get(PdfDocumentMetadataTagType::Title)
-            .map(|t| t.value().to_string())
-            .filter(|t| !t.is_empty());
         let id = DocId(self.next_id);
+        let (doc, info) = read_doc(id, path, bytes.clone(), password)?;
         self.next_id += 1;
-        let info = DocInfo { id, path, title, page_count: pages.len() as u16, pages };
         self.by_path.insert(key.clone(), id);
-        self.docs.insert(id, Entry { info: info.clone(), key, doc });
+        let password = password.map(str::to_owned);
+        self.docs.insert(id, Entry { info: info.clone(), key, doc, bytes, password, history: History::default() });
         Ok(info)
     }
 
