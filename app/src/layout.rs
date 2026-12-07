@@ -101,6 +101,25 @@ pub fn dominant_page(l: &Layout, scroll_y: f32, viewport_h: f32) -> u16 {
     best.map_or(0, |(p, _)| p.index)
 }
 
+/// The current page after a refresh. `jump_target` is the scroll_y of the last programmatic jump:
+/// while the scroll still sits there and `prev` is visible, keep `prev` (pages sharing a row, or a
+/// clamped scroll, would otherwise snap back); once the user scrolls away, follow `dominant_page`.
+pub fn page_after_scroll(prev: u16, jump_target: Option<f32>, scroll_y: f32, l: &Layout, viewport_h: f32) -> u16 {
+    let at_jump = jump_target.is_some_and(|t| (t - scroll_y).abs() < 0.5);
+    let prev_visible = l.placed.iter().any(|p| p.index == prev && p.y < scroll_y + viewport_h && p.y + p.h > scroll_y);
+    if at_jump && prev_visible {
+        prev
+    } else {
+        dominant_page(l, scroll_y, viewport_h)
+    }
+}
+
+/// Unclamped target of PageDown (`dir` 1) / PageUp (-1): a whole row in TwoPage mode.
+pub fn step_page(page: u16, mode: ViewMode, dir: i8) -> i64 {
+    let (row_start, step) = if mode == ViewMode::TwoPage { (page - page % 2, 2) } else { (page, 1) };
+    row_start as i64 + dir as i64 * step
+}
+
 pub fn fit_zoom(
     pages: &[PageSize],
     mode: ViewMode,
@@ -213,6 +232,31 @@ mod tests {
         assert_eq!(dominant_page(&l, 0.0, 300.0), 0);
         assert_eq!(dominant_page(&l, y1 - 50.0, 300.0), 1);
         assert_eq!(dominant_page(&l, y1 - 250.0, 300.0), 0);
+    }
+
+    #[test]
+    fn two_page_jump_to_right_page_is_kept_and_page_down_steps_a_row() {
+        let l = compute_layout(&[A4; 5], ViewMode::TwoPage, 1.0, Rotation::R0, 0);
+        assert_eq!(page_after_scroll(1, Some(0.0), 0.0, &l, 600.0), 1);
+        assert_eq!(step_page(0, ViewMode::TwoPage, 1), 2);
+        assert_eq!(step_page(1, ViewMode::TwoPage, 1), 2);
+        assert_eq!(step_page(3, ViewMode::TwoPage, -1), 0);
+        assert_eq!(step_page(3, ViewMode::Continuous, 1), 4);
+    }
+
+    #[test]
+    fn clamped_scroll_keeps_jumped_to_page() {
+        // all three pages fit at 25%: scroll is clamped to 0, yet the jump to page 2 must stick
+        let l = compute_layout(&[A4; 3], ViewMode::Continuous, 0.25, Rotation::R0, 0);
+        assert_eq!(page_after_scroll(2, Some(0.0), 0.0, &l, 2000.0), 2);
+    }
+
+    #[test]
+    fn user_scroll_adopts_dominant_page() {
+        let l = compute_layout(&[A4; 3], ViewMode::Continuous, 1.0, Rotation::R0, 0);
+        let y1 = l.placed[1].y;
+        assert_eq!(page_after_scroll(0, Some(0.0), y1, &l, 300.0), 1);
+        assert_eq!(page_after_scroll(2, None, 0.0, &l, 300.0), 0);
     }
 
     #[test]

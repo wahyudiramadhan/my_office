@@ -1,5 +1,5 @@
 use crate::{
-    layout::{compute_layout, dominant_page, fit_zoom, next_zoom, render_scale, visible_pages, Fit, Layout, ViewMode, PAGE_GAP},
+    layout::{compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode, PAGE_GAP},
     page_cache::{PageCache, PageKey, DEFAULT_BUDGET},
     shortcuts::{resolve, Shortcut},
     tabs::{Tab, TabAction, Tabs},
@@ -29,6 +29,8 @@ pub struct AppState {
     vw: f32,
     vh: f32,
     scroll_y: f32,
+    /// scroll_y set by the last goto_page; see `page_after_scroll`.
+    jump_target: Option<f32>,
     /// Render scale (×4) last requested; a change starts the debounce.
     last_q: u16,
     debouncing: bool,
@@ -50,6 +52,7 @@ impl AppState {
             vw: 0.0,
             vh: 0.0,
             scroll_y: 0.0,
+            jump_target: None,
             last_q: 0,
             debouncing: false,
             anchor: None,
@@ -106,6 +109,7 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     let vis = visible_pages(&l, st.scroll_y, st.vh.max(1.0), 2);
     let mut items = Vec::with_capacity(vis.len());
     let mut wanted = HashSet::new();
+    let mut missing = Vec::new(); // in visible order, so the top page renders first
     let mut shown = HashMap::new();
     for &i in &vis {
         let key = PageKey { doc, page: i, scale_q: q, rot };
@@ -115,6 +119,7 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
                 Some(p) => Some((key, to_image(&p))),
                 None => {
                     wanted.insert(key);
+                    missing.push(key);
                     old.filter(|(k, _)| k.doc == doc && k.rot == rot)
                 }
             },
@@ -137,18 +142,19 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
 
     if let (false, Some(w)) = (st.debouncing, &st.worker) {
         st.requested.retain(|k| wanted.contains(k));
-        w.set_wanted(wanted.clone());
-        for k in wanted {
+        w.set_wanted(wanted);
+        for k in missing {
             if st.requested.insert(k) {
                 w.send(Request::Render(k));
             }
         }
     }
 
-    let current = match st.tabs.active_tab().map(|t| t.mode) {
-        Some(ViewMode::Single) | None => st.tabs.active_tab().map_or(0, |t| t.page),
-        _ => dominant_page(&l, st.scroll_y, st.vh),
-    };
+    let prev = st.tabs.active_tab().map_or(0, |t| t.page);
+    let current = page_after_scroll(prev, st.jump_target, st.scroll_y, &l, st.vh);
+    if st.jump_target.is_some_and(|t| (t - st.scroll_y).abs() >= 0.5) {
+        st.jump_target = None; // the user scrolled away
+    }
     st.tabs.apply(TabAction::SetPage(current));
     ui.set_pages(ModelRc::new(VecModel::from(items)));
     ui.set_content_width(l.content_w);
@@ -231,6 +237,7 @@ fn goto_page(ui: &MainWindow, st: &Rc<RefCell<AppState>>, page: i64) {
         let l = layout_of(t, s.vw, s.vh);
         let y = l.placed.iter().find(|q| q.index == p).map_or(0.0, |q| q.y - PAGE_GAP);
         s.scroll_y = y.clamp(0.0, (l.content_h - s.vh).max(0.0));
+        s.jump_target = Some(s.scroll_y);
         ui.set_scroll_y(s.scroll_y);
     }
     refresh(ui, st);
@@ -306,13 +313,14 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_goto_page, |ui, st, n| goto_page(&ui, st, n as i64 - 1));
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         let Some((p, n)) = current_page(st) else { return false };
+        let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
         match resolve(&key, ctrl, shift) {
             Some(Shortcut::ZoomIn) => ui.invoke_zoom_in(),
             Some(Shortcut::ZoomOut) => ui.invoke_zoom_out(),
             Some(Shortcut::ZoomReset) => act(&ui, st, |_| Some(TabAction::SetZoom(1.0)), true),
             Some(Shortcut::Rotate) => ui.invoke_rotate(),
-            Some(Shortcut::PageNext) => goto_page(&ui, st, p + 1),
-            Some(Shortcut::PagePrev) => goto_page(&ui, st, p - 1),
+            Some(Shortcut::PageNext) => goto_page(&ui, st, step_page(p as u16, mode, 1)),
+            Some(Shortcut::PagePrev) => goto_page(&ui, st, step_page(p as u16, mode, -1)),
             Some(Shortcut::PageFirst) => goto_page(&ui, st, 0),
             Some(Shortcut::PageLast) => goto_page(&ui, st, n - 1),
             // Open/Find/CloseTab/NextTab/Copy arrive with Tasks 9–11.
@@ -320,6 +328,16 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         }
         true
     });
+
+    if let Some(f) = crate::settings::settings_file() {
+        ui.set_theme(crate::settings::load_settings(&f).theme.into());
+        ui.on_theme_changed(move |t| {
+            let s = crate::settings::Settings { theme: t.into() };
+            if let Err(e) = crate::settings::save_settings(&f, &s) {
+                eprintln!("cannot save settings: {e}");
+            }
+        });
+    }
 
     let s = st.borrow();
     if let (Some(path), Some(w)) = (file, &s.worker) {
