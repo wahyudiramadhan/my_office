@@ -1,10 +1,12 @@
 import { Palette } from "std-widgets.slint";
+import { ComingSoonTip } from "toolspanel.slint";
 
 export struct TabRow { id: int /* DocId.0 */, name: string, path: string, dirty: bool }
 
 component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <bool> soon;
     callback clicked();
     width: 32px;
     height: 28px;
@@ -16,10 +18,17 @@ component IconButton inherits Rectangle {
     Image {
         width: 16px;
         height: 16px;
+        opacity: root.soon ? 0.45 : 1;
         source: root.icon;
         colorize: Palette.foreground;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+    ComingSoonTip {
+        x: -self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        z: 10;
+        shown: root.soon && ta.has-hover;
+    }
 }
 
 export component TopBar inherits Rectangle {
@@ -115,7 +124,7 @@ export component TopBar inherits Rectangle {
             open-ta := TouchArea { clicked => { root.open-clicked(); } }
         }
         Rectangle { horizontal-stretch: 1; }
-        IconButton { icon: @image-url("icons/circle-question-mark.svg"); label: @tr("Help"); clicked => { root.run-command("app.help"); } }
+        IconButton { icon: @image-url("icons/circle-question-mark.svg"); label: @tr("Help"); soon: true; clicked => { root.run-command("app.help"); } }
         IconButton {
             icon: root.dark ? @image-url("icons/sun.svg") : @image-url("icons/moon.svg");
             label: @tr("Toggle theme");

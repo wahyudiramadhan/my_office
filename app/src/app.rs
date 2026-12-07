@@ -103,6 +103,20 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Forgets every render/thumbnail/grid result so a re-open rebuilds them (no tab left).
+    fn clear_render_state(&mut self) {
+        self.requested.clear();
+        self.shown.clear();
+        self.thumbs.set_vec(Vec::new());
+        self.grid.set_vec(Vec::new());
+        self.thumbs_shown.clear();
+        self.grid_shown.clear();
+        self.thumbs_for = None;
+        self.grid_for = None;
+        self.thumb_active = None;
+        self.last_q = 0;
+    }
+
     pub fn new(worker: Option<Worker>) -> Self {
         let debug = std::env::var("MYOFFICE_DEBUG").is_ok_and(|v| v == "1");
         AppState {
@@ -177,6 +191,10 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     let Some(t) = st.tabs.active_tab() else {
         ui.set_pages(ModelRc::default());
         ui.set_page_count(0);
+        st.clear_render_state();
+        if let Some(w) = &st.worker {
+            w.set_wanted(HashSet::new());
+        }
         return false;
     };
     let (doc, rot, page_count) = (t.doc.id, t.rotation, t.doc.page_count);
@@ -959,7 +977,7 @@ pub fn pick_file_web() -> bool {
     input.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()).map(|e| e.click()).is_some()
 }
 
-/// Runs a command-registry id through the same handlers the toolbar and shortcuts use.
+/// Runs a command-registry id through the same handlers the UI and shortcuts use.
 fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
     use crate::commands::{action, find, Action::*};
     let toast = |t: &str| ui.invoke_show_toast(format!("{t} — coming soon").into());
@@ -995,7 +1013,6 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         ThemeLight => ui.set_theme("light".into()),
         ThemeDark => ui.set_theme("dark".into()),
         ThemeSystem => ui.set_theme("system".into()),
-        // UI for these arrives in later tasks.
         CloseTab => {
             let id = st.borrow().tabs.active;
             if let Some(id) = id {
@@ -1269,6 +1286,16 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
 mod tests {
     use super::*;
     use pdf_core::PageSize;
+
+    #[test]
+    fn clear_render_state_resets_models() {
+        let mut st = AppState::new(None);
+        st.thumbs.set_vec(vec![ThumbItem { index: 0, image: Image::default(), loaded: false, active: false }]);
+        st.thumbs_for = Some((DocId(1), 4));
+        st.grid_for = Some((DocId(1), 4));
+        st.clear_render_state();
+        assert!(st.thumbs.row_count() == 0 && st.thumbs_for.is_none() && st.grid_for.is_none());
+    }
 
     #[test]
     fn info_text_a4() {

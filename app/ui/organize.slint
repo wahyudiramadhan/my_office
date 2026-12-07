@@ -94,9 +94,9 @@ export component Organize inherits Rectangle {
             HeaderButton { icon: @image-url("icons/file-input.svg"); label: @tr("Insert"); clicked => { root.run-command("page.insert"); } }
             HeaderButton { icon: @image-url("icons/file-output.svg"); label: @tr("Extract"); clicked => { root.run-command("page.extract"); } }
             HeaderButton { icon: @image-url("icons/scissors.svg"); label: @tr("Split"); clicked => { root.run-command("page.split"); } }
-            // previous / next selected page: not wired yet
-            HeaderButton { icon: @image-url("icons/chevron-left.svg"); label: @tr("Previous selected page"); soon: false; disabled: true; }
-            HeaderButton { icon: @image-url("icons/chevron-right.svg"); label: @tr("Next selected page"); soon: false; disabled: true; }
+            // previous / next selected page: not wired yet (coming soon)
+            HeaderButton { icon: @image-url("icons/chevron-left.svg"); label: @tr("Previous selected page"); }
+            HeaderButton { icon: @image-url("icons/chevron-right.svg"); label: @tr("Next selected page"); }
             Rectangle {
                 width: close-t.preferred-width + 24px;
                 border-radius: 6px;

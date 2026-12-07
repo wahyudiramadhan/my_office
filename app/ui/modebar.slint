@@ -1,8 +1,10 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
+import { ComingSoonTip } from "toolspanel.slint";
 
 component BarButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <bool> soon;
     callback clicked();
     width: 32px;
     height: 28px;
@@ -14,10 +16,17 @@ component BarButton inherits Rectangle {
     Image {
         width: 16px;
         height: 16px;
+        opacity: root.soon ? 0.45 : 1;
         source: root.icon;
         colorize: Palette.foreground;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+    ComingSoonTip {
+        x: -self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        z: 10;
+        shown: root.soon && ta.has-hover;
+    }
 }
 
 component MenuItem inherits Rectangle {
@@ -158,12 +167,14 @@ export component ModeBar inherits Rectangle {
             y: (parent.height - self.height) / 2;
             icon: @image-url("icons/save.svg");
             label: @tr("Save");
+            soon: true;
             clicked => { root.run-command("file.save"); }
         }
         BarButton {
             y: (parent.height - self.height) / 2;
             icon: @image-url("icons/printer.svg");
             label: @tr("Print");
+            soon: true;
             clicked => { root.run-command("file.print"); }
         }
     }
@@ -253,6 +264,11 @@ export component ModeBar inherits Rectangle {
                 text: @tr("Version {}", root.about-version);
                 font-size: 13px;
                 color: Palette.foreground;
+            }
+            Text {
+                text: @tr("Icons: Lucide (ISC)");
+                font-size: 12px;
+                color: Palette.foreground.with-alpha(0.7);
             }
             AboutSlint { }
         }

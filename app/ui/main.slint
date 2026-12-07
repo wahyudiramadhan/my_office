@@ -109,11 +109,7 @@ export component MainWindow inherits Window {
     callback grid-viewport-changed <=> org.grid-viewport-changed;
     property <bool> panels-visible: root.mode != "read" && root.left-open && !root.organize-open;
     changed organize-open => {
-        if root.organize-open {
-            org.focus-grid();
-        } else {
-            keys.focus();
-        }
+        root.refocus();
     }
     // Read mode hides the right panel but keeps the rail
     property <bool> right-shown: root.mode != "read" && root.right-panel != "";
@@ -122,10 +118,28 @@ export component MainWindow inherits Window {
         if root.right-panel != "" && root.width < 1100px {
             root.left-open = false;
         }
+        // opening a rail panel leaves Read (which hides the right panel)
+        if root.right-panel != "" && root.mode == "read" {
+            root.mode = "all";
+            root.mode-changed("all");
+        }
     }
     changed left-open => {
         if root.left-open && root.width < 1100px {
             root.right-panel = "";
+        }
+    }
+    changed width => {
+        if root.width < 1100px && root.left-open && root.right-panel != "" {
+            root.right-panel = "";
+        }
+    }
+    // keyboard focus goes to the grid while Organize covers the viewer
+    function refocus() {
+        if root.organize-open {
+            org.focus-grid();
+        } else {
+            keys.focus();
         }
     }
     in property <string> info-text <=> modebar.info-text;
@@ -255,7 +269,7 @@ export component MainWindow inherits Window {
                         run-command(id) => { root.run-command(id); }
                         goto-page(n) => {
                             root.goto-page(n);
-                            keys.focus();
+                            root.refocus();
                         }
                     }
                 }
@@ -293,20 +307,12 @@ export component MainWindow inherits Window {
             query-changed(q) => { root.palette-query-changed(q); }
             run(id) => {
                 palette.close();
-                if root.organize-open {
-                    org.focus-grid();
-                } else {
-                    keys.focus();
-                }
+                root.refocus();
                 root.run-command(id);
             }
             dismiss => {
                 palette.close();
-                if root.organize-open {
-                    org.focus-grid();
-                } else {
-                    keys.focus();
-                }
+                root.refocus();
             }
         }
     }
@@ -314,11 +320,7 @@ export component MainWindow inherits Window {
     property <bool> palette-open: palette.is-open;
     changed palette-open => {
         if !root.palette-open {
-            if root.organize-open {
-                org.focus-grid();
-            } else {
-                keys.focus();
-            }
+            root.refocus();
         }
     }
 

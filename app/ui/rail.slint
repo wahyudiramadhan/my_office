@@ -1,10 +1,11 @@
 import { LineEdit, Palette } from "std-widgets.slint";
+import { ComingSoonTip } from "toolspanel.slint";
 
 component RailButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <bool> active;
-    in property <bool> enabled: true;
+    in property <bool> soon;
     callback clicked();
     width: 32px;
     height: 28px;
@@ -17,11 +18,17 @@ component RailButton inherits Rectangle {
     Image {
         width: 16px;
         height: 16px;
-        opacity: root.enabled ? 1 : 0.4;
+        opacity: root.soon ? 0.45 : 1;
         source: root.icon;
         colorize: root.active ? Palette.accent-background : Palette.foreground;
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+    ComingSoonTip {
+        x: -self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        z: 10;
+        shown: root.soon && ta.has-hover;
+    }
 }
 
 component ModeItem inherits Rectangle {
@@ -66,17 +73,18 @@ export component Rail inherits Rectangle {
         spacing: 2px;
         alignment: start;
         for p[i] in [
-            { id: "comments", icon: @image-url("icons/message-square.svg"), label: @tr("Comments") },
-            { id: "bookmarks", icon: @image-url("icons/bookmark.svg"), label: @tr("Bookmarks") },
-            { id: "pages", icon: @image-url("icons/copy.svg"), label: @tr("Pages") },
-            { id: "form", icon: @image-url("icons/text-cursor-input.svg"), label: @tr("Form") },
-            { id: "layers", icon: @image-url("icons/layers.svg"), label: @tr("Layers") },
-            { id: "attachments", icon: @image-url("icons/paperclip.svg"), label: @tr("Attachments") },
+            { id: "comments", soon: true, icon: @image-url("icons/message-square.svg"), label: @tr("Comments") },
+            { id: "bookmarks", soon: false, icon: @image-url("icons/bookmark.svg"), label: @tr("Bookmarks") },
+            { id: "pages", soon: false, icon: @image-url("icons/copy.svg"), label: @tr("Pages") },
+            { id: "form", soon: true, icon: @image-url("icons/text-cursor-input.svg"), label: @tr("Form") },
+            { id: "layers", soon: true, icon: @image-url("icons/layers.svg"), label: @tr("Layers") },
+            { id: "attachments", soon: true, icon: @image-url("icons/paperclip.svg"), label: @tr("Attachments") },
         ]: HorizontalLayout {
             alignment: center;
             RailButton {
                 icon: p.icon;
                 label: p.label;
+                soon: p.soon;
                 active: root.panel == p.id;
                 clicked => { root.panel = root.panel == p.id ? "" : p.id; }
             }
