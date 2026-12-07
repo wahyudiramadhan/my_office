@@ -1,0 +1,28 @@
+import { Palette } from "std-widgets.slint";
+
+// Shows `message` at bottom centre; a new message restarts the 4 s timer.
+export component Toast inherits Rectangle {
+    in-out property <string> message;
+    visible: root.message != "";
+    background: Palette.foreground;
+    border-radius: 6px;
+    width: label.preferred-width + 32px;
+    height: label.preferred-height + 16px;
+
+    public function show(m: string) {
+        root.message = m;
+        timer.restart();
+    }
+
+    label := Text {
+        text: root.message;
+        color: Palette.background;
+        font-size: 13px;
+    }
+
+    timer := Timer {
+        running: root.message != "";
+        interval: 4s;
+        triggered => { root.message = ""; }
+    }
+}

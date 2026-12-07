@@ -3,6 +3,7 @@ import { DocumentView, HighlightRect, PageItem, SearchBar, StatusBar, Toolbar } 
 import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
 import { Home, RecentRow } from "home.slint";
 import { CommandItem } from "commands.slint";
+import { Toast } from "toast.slint";
 
 export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, ThumbItem }
 
@@ -77,6 +78,8 @@ export component MainWindow inherits Window {
     callback open-recent(string /* key */);
     callback recent-query-changed(string);
     callback go-home();
+    callback run-command(string /* command id */);
+    public function show-toast(m: string) { toast.show(m); }
     go-home => { root.show-home = true; }
     property <bool> has-doc: root.page-count > 0;
 
@@ -142,6 +145,11 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    toast := Toast {
+        y: root.height - self.height - 40px;
+        x: (root.width - self.width) / 2;
     }
 
     function apply-theme() {

@@ -797,6 +797,46 @@ pub fn pick_file_web() -> bool {
 }
 
 /// Wires callbacks and the worker; opens `file` (from the command line) if given.
+/// Runs a command-registry id through the same handlers the toolbar and shortcuts use.
+fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
+    use crate::commands::{action, find, Action::*};
+    let toast = |t: &str| ui.invoke_show_toast(format!("{t} — coming soon").into());
+    let Some(a) = action(id) else {
+        return toast(find(id).map_or(id, |c| c.title));
+    };
+    let fit = |f| act(ui, st, |_| Some(TabAction::SetFit(f)), true);
+    let view = |m: &str| ui.invoke_mode_set(m.into());
+    let page = |f: &dyn Fn(i64) -> i64| {
+        if let Some((p, n)) = current_page(st) {
+            goto_page(ui, st, f(p).clamp(0, n - 1));
+        }
+    };
+    match a {
+        Open if ui.get_engine_ready() => ui.invoke_open_clicked(),
+        Open => {}
+        Home => ui.invoke_go_home(),
+        ZoomIn => ui.invoke_zoom_in(),
+        ZoomOut => ui.invoke_zoom_out(),
+        ZoomReset => act(ui, st, |_| Some(TabAction::SetZoom(1.0)), true),
+        FitWidth => fit(Fit::Width),
+        FitPage => fit(Fit::Page),
+        Rotate => ui.invoke_rotate(),
+        ViewSingle => view("single"),
+        ViewContinuous => view("continuous"),
+        ViewTwoPage => view("two-page"),
+        PageFirst => page(&|_| 0),
+        PagePrev => page(&|p| p - 1),
+        PageNext => page(&|p| p + 1),
+        PageLast => page(&|_| i64::MAX),
+        SearchText => ui.invoke_open_search(),
+        ThemeLight => ui.set_theme("light".into()),
+        ThemeDark => ui.set_theme("dark".into()),
+        ThemeSystem => ui.set_theme("system".into()),
+        // UI for these arrives in later tasks.
+        CloseTab | NextTab | Palette | Organize | Info | ThemeToggle => toast(find(id).map_or(id, |c| c.title)),
+    }
+}
+
 pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     let weak = ui.as_weak();
     let worker = Worker::spawn(pdfium_dir(), move |r| {
@@ -900,6 +940,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         ui.set_search_query("".into());
         search_query_changed(&ui, st, String::new());
     });
+    on!(on_run_command, |ui, st, id| run_command(&ui, st, &id));
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
         if resolve(&key, ctrl, shift) == Some(Shortcut::Open) {
             if !ui.get_engine_ready() {
