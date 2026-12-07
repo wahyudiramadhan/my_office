@@ -197,7 +197,8 @@ export component MainWindow inherits Window {
     in-out property <string> draw-shape: "square"; // "square" | "textbox"
     // indexes into annot_tool::COLORS / STAMPS
     in-out property <int> markup-color: 0;
-    in-out property <int> ink-color: 4;
+    in-out property <int> ink-color: 4; // Pen, Draw square
+    in-out property <int> text-color: 0; // Draw text box
     in-out property <int> stamp-index: 0;
     in property <string> preview-path <=> view.preview-path;
     in property <color> preview-color <=> view.preview-color;
@@ -356,6 +357,7 @@ export component MainWindow inherits Window {
                                     draw-shape <=> root.draw-shape;
                                     markup-color <=> root.markup-color;
                                     ink-color <=> root.ink-color;
+                                    text-color <=> root.text-color;
                                     stamp-index <=> root.stamp-index;
                                 }
                             }

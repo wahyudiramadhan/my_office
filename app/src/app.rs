@@ -404,6 +404,9 @@ fn clear_search(st: &mut AppState) {
 pub fn forget_doc(st: &mut AppState, id: DocId) {
     st.text.retain(|k, _| k.0 != id);
     st.annots.remove(&id);
+    if st.annot_pending.as_ref().is_some_and(|p| p.0 == id) {
+        st.annot_pending = None; // the editor outlived its document: its OK adds nothing
+    }
     if st.search_doc == Some(id) {
         clear_search(st);
     }
@@ -1322,7 +1325,8 @@ fn stroke_move(ui: &MainWindow, s: &mut AppState, page: i32, x: f32, y: f32) {
     let tool = ui.get_tool();
     if tool == "pen" || tool == "draw" {
         ui.set_preview_path(preview_path(&k.px, origin, tool == "draw").into());
-        let [r, g, b] = color_at(ui.get_ink_color());
+        let text_box = tool == "draw" && ui.get_draw_shape() == "textbox";
+        let [r, g, b] = color_at(if text_box { ui.get_text_color() } else { ui.get_ink_color() });
         ui.set_preview_color(slint::Color::from_rgb_u8(r, g, b));
     }
 }
@@ -1360,14 +1364,13 @@ fn annot_up(ui: &MainWindow, st: &Rc<RefCell<AppState>>, k: Stroke) {
             if rect.w < 4.0 || rect.h < 4.0 {
                 return;
             }
-            let color = color_at(ui.get_ink_color());
             if ui.get_draw_shape() == "textbox" {
                 let o = page_origin(&st.borrow(), k.page);
                 let (pa, pb) = (k.px[0], k.px[k.px.len() - 1]);
                 st.borrow_mut().annot_pending = Some((k.doc, k.page, Pending::FreeText(rect)));
                 ui.invoke_open_annot_editor(o.0 + pa.0.min(pb.0), o.1 + pa.1.max(pb.1), "".into());
             } else {
-                add_annot(ui, st, k.doc, k.page, NewAnnot::Square { rect, color });
+                add_annot(ui, st, k.doc, k.page, NewAnnot::Square { rect, color: color_at(ui.get_ink_color()) });
             }
         }
         _ => {}
@@ -1553,17 +1556,34 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             refresh(ui, st);
         }
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
-        AnnotComment => ui.set_tool("comment".into()),
-        AnnotHighlight => ui.set_tool("highlight".into()),
-        AnnotPen => ui.set_tool("pen".into()),
-        AnnotDraw => ui.set_tool("draw".into()),
-        AddStamp => ui.set_tool("stamp".into()),
+        AnnotComment => annot_tool(ui, "comment"),
+        AnnotHighlight => annot_tool(ui, "highlight"),
+        AnnotPen => annot_tool(ui, "pen"),
+        AnnotDraw => annot_tool(ui, "draw"),
+        AddStamp => annot_tool(ui, "stamp"),
         AddComments => {
-            ui.set_tool("comment".into());
+            annot_tool(ui, "comment");
             ui.set_right_panel("comments".into());
         }
-        Author => ui.invoke_open_prompt("author".into(), "Author name".into(), crate::settings::load().author.into()),
+        // a turn later: the Menu popup closes after this and would take the prompt's focus
+        Author => {
+            let weak = ui.as_weak();
+            Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_open_prompt("author".into(), "Author name".into(), crate::settings::load().author.into());
+                }
+            });
+        }
     }
+}
+
+/// Picks an annotation tool; Read mode has no tools, so it is left for All tools (as opening a panel does).
+fn annot_tool(ui: &MainWindow, tool: &str) {
+    if ui.get_mode() == "read" {
+        ui.set_mode("all".into());
+        ui.invoke_mode_changed("all".into());
+    }
+    ui.set_tool(tool.into());
 }
 
 /// Loads the settings, changes one field and saves them (so theme and author never overwrite each other).
@@ -1632,6 +1652,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         goto_page(&ui, st, p);
     });
     on!(on_mode_changed, |ui, st, m| {
+        if m == "read" {
+            ui.set_tool("select".into()); // Read hides the tool strip: no tool may stay active
+        }
         set_tools(&ui, &m);
         let p = current_page(st).map_or(0, |(p, _)| p);
         act(&ui, st, |_| Some(read_step(&ui)), false);
@@ -1714,7 +1737,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let text = text.to_string();
         let annot = match what {
             Pending::Note(at) => NewAnnot::Note { at, text, color: COLORS[0] },
-            Pending::FreeText(rect) => NewAnnot::FreeText { rect, text, color: color_at(ui.get_ink_color()) },
+            Pending::FreeText(rect) => NewAnnot::FreeText { rect, text, color: color_at(ui.get_text_color()) },
         };
         add_annot(&ui, st, doc, page, annot);
     });
