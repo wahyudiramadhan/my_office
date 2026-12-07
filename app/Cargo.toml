@@ -13,6 +13,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { version = "3", default-features = false }
 dirs = "6"
+rfd = "0.18"
 slint = { version = "1", features = ["backend-winit", "renderer-skia", "unstable-winit-030"] }
 
 # Web: Skia is not available on wasm32; femtovg draws through WebGL.

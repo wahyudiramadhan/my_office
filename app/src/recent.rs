@@ -41,6 +41,34 @@ pub fn push_recent(file: &Path, path: &Path, now_ms: i64) -> io::Result<()> {
     std::fs::rename(&tmp, file)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn recent_file() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("my-office/recent.json"))
+}
+
+/// Parent folder of `path`, with `home` shortened to `~`.
+pub fn location_of(path: &Path, home: Option<&Path>) -> String {
+    let dir = path.parent().unwrap_or(path);
+    match home.and_then(|h| dir.strip_prefix(h).ok()) {
+        Some(rest) => Path::new("~").join(rest).to_string_lossy().into_owned(),
+        None => dir.to_string_lossy().into_owned(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn to_entries(v: &[RecentFile]) -> Vec<crate::home::Entry> {
+    let home = dirs::home_dir();
+    v.iter()
+        .map(|r| crate::home::Entry {
+            key: r.path.to_string_lossy().into_owned(),
+            name: r.name.clone(),
+            location: location_of(&r.path, home.as_deref()),
+            opened_at_ms: r.opened_at_ms,
+            size: std::fs::metadata(&r.path).ok().map(|m| m.len()),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +122,22 @@ mod tests {
         let v = load_recent(&f);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].name, "f2.pdf");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn to_entries_shortens_home_and_reads_size() {
+        let d = scratch("entries");
+        let p = d.join("sub/a.pdf");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"12345").unwrap();
+        let e = to_entries(&[RecentFile { path: p.clone(), name: "a.pdf".into(), opened_at_ms: 7 }]);
+        assert_eq!((e[0].size, e[0].name.as_str(), e[0].opened_at_ms), (Some(5), "a.pdf", 7));
+        assert_eq!(e[0].key, p.to_string_lossy());
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(location_of(&p, Some(&d)), format!("~{sep}sub"));
+        assert_eq!(location_of(&p, Some(Path::new("/elsewhere"))), d.join("sub").to_string_lossy());
+        assert_eq!(location_of(&p, None), d.join("sub").to_string_lossy());
         let _ = std::fs::remove_dir_all(&d);
     }
 

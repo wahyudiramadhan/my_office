@@ -1,4 +1,5 @@
 use crate::{
+    home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
         compute_layout, fit_zoom, next_zoom, page_after_scroll, render_scale, step_page, visible_pages, Fit, Layout, ViewMode,
@@ -80,6 +81,8 @@ pub struct AppState {
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
     hl_sig: Option<HlSig>,
+    /// New was clicked and its blank PDF is still on the way.
+    pending_blank: bool,
 }
 
 impl AppState {
@@ -119,6 +122,7 @@ impl AppState {
             dragging: false,
             hl_gen: 0,
             hl_sig: None,
+            pending_blank: false,
         }
     }
 }
@@ -327,6 +331,66 @@ pub fn forget_doc(st: &mut AppState, id: DocId) {
     }
 }
 
+/// Closes every open document except `keep` (one document at a time).
+fn close_other_docs(st: &mut AppState, keep: DocId) {
+    let others: Vec<DocId> = st.tabs.tabs.iter().map(|t| t.doc.id).filter(|&id| id != keep).collect();
+    for id in others {
+        if let Some(id) = st.tabs.apply(TabAction::Close(id)) {
+            if let Some(w) = &st.worker {
+                w.send(Request::Close(id));
+            }
+            st.cache.drop_doc(id);
+            st.outlines.remove(&id);
+            forget_doc(st, id);
+        }
+    }
+}
+
+/// Recent files from the platform's store.
+fn recent_entries() -> Vec<home::Entry> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::recent::recent_file().map(|f| crate::recent::to_entries(&crate::recent::load_recent(&f))).unwrap_or_default();
+    // shortcut: web has no recent list until Task 5 adds IndexedDB
+    #[cfg(target_arch = "wasm32")]
+    Vec::new()
+}
+
+fn refresh_recent(ui: &MainWindow, _st: &AppState) {
+    let rows = home::rows(&recent_entries(), &ui.get_recent_query(), home::now_ms(), home::local_offset_s());
+    ui.set_recent(ModelRc::new(VecModel::from(rows)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn send(st: &RefCell<AppState>, r: Request) {
+    if let Some(w) = &st.borrow().worker {
+        w.send(r);
+    }
+}
+
+/// Asks where to save a new blank PDF, writes it and opens it.
+#[cfg(not(target_arch = "wasm32"))]
+fn save_blank(st: &Rc<RefCell<AppState>>, bytes: Vec<u8>) {
+    let entries = recent_entries();
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let dialog = rfd::AsyncFileDialog::new().set_file_name(home::untitled_name(&names)).add_filter("PDF", &["pdf"]);
+    let st = Rc::downgrade(st);
+    let spawned = slint::spawn_local(async move {
+        let Some(f) = dialog.save_file().await else { return };
+        let path = f.path().to_path_buf();
+        // shortcut: errors go to stderr until Task 11b adds toasts
+        if let Err(e) = std::fs::write(&path, bytes) {
+            eprintln!("cannot save {}: {e}", path.display());
+            return;
+        }
+        if let Some(st) = st.upgrade() {
+            send(&st, Request::Open { path, password: None });
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("cannot show the save dialog: {e}");
+    }
+}
+
 /// Updates the thumbnail rows (images of visible rows, active marker) and returns the keys still to render.
 fn refresh_thumbs(ui: &MainWindow, st: &mut AppState, current: u16) -> Vec<PageKey> {
     let Some(t) = st.tabs.active_tab() else { return Vec::new() };
@@ -425,6 +489,13 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
         let mut s = st.borrow_mut();
         match r {
             Response::Opened(Ok(info), _) => {
+                close_other_docs(&mut s, info.id);
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(f) = crate::recent::recent_file() {
+                    if let Err(e) = crate::recent::push_recent(&f, &info.path, home::now_ms()) {
+                        eprintln!("cannot save the recent list: {e}");
+                    }
+                }
                 if let Some(w) = &s.worker {
                     w.send(Request::Outline(info.id));
                 }
@@ -438,10 +509,13 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 s.tabs.apply(TabAction::Open(info));
                 s.scroll_y = 0.0;
                 ui.set_scroll_y(0.0);
+                ui.set_show_home(false);
+                refresh_recent(ui, &s);
             }
             // shortcut: errors go to stderr until Task 11 adds dialogs/toasts via open_flow
             Response::Opened(Err(e), path) => {
                 eprintln!("cannot open {}: {e}", path.display());
+                refresh_recent(ui, &s); // a file that is gone drops out of the list
                 return;
             }
             Response::Rendered(k, Ok(p)) => {
@@ -490,7 +564,19 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 }
                 return;
             }
-            Response::Blank(_) => {} // wired in the Home dashboard tasks
+            Response::Blank(res) => {
+                if !std::mem::take(&mut s.pending_blank) {
+                    return;
+                }
+                match res {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Ok(bytes) => save_blank(st, bytes),
+                    #[cfg(target_arch = "wasm32")]
+                    Ok(_) => {} // Task 5
+                    Err(e) => eprintln!("cannot create a blank PDF: {e}"),
+                }
+                return;
+            }
             Response::Searched(id, q, res) => {
                 if s.debug_search.as_deref() == Some(q.as_str()) {
                     s.debug_search = None;
@@ -763,10 +849,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         search_query_changed(&ui, st, String::new());
     });
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
-        // shortcut: web only until Task 11 brings the open dialog to both targets
-        #[cfg(target_arch = "wasm32")]
         if resolve(&key, ctrl, shift) == Some(Shortcut::Open) {
-            return pick_file_web();
+            ui.invoke_open_clicked();
+            return true;
         }
         let Some((p, n)) = current_page(st) else { return false };
         let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
@@ -794,7 +879,34 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         }
     });
 
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        on!(on_open_clicked, |_ui, st| {
+            let st = Rc::downgrade(st);
+            let spawned = slint::spawn_local(async move {
+                let Some(f) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_file().await else { return };
+                if let Some(st) = st.upgrade() {
+                    send(&st, Request::Open { path: f.path().to_path_buf(), password: None });
+                }
+            });
+            if let Err(e) = spawned {
+                eprintln!("cannot show the open dialog: {e}");
+            }
+        });
+        on!(on_new_pdf, |_ui, st| {
+            st.borrow_mut().pending_blank = true;
+            send(st, Request::NewBlank);
+        });
+        on!(on_open_recent, |_ui, st, key| send(st, Request::Open { path: key.as_str().into(), password: None }));
+    }
+    on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
+
     let s = st.borrow();
+    ui.set_engine_ready(s.worker.is_some());
+    if s.worker.is_none() {
+        ui.set_engine_status("PDF engine not found".into());
+    }
+    refresh_recent(ui, &s);
     if let (Some(path), Some(w)) = (file, &s.worker) {
         w.send(Request::Open { path, password: None });
     }
