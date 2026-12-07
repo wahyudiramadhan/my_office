@@ -1,6 +1,7 @@
 //! Annotations: listing, and the edit ops behind `EditOp::{AddAnnot, SetAnnotText, DeleteAnnot}`.
 //! API coordinates are displayed-page (R0) pt, top-left origin, like `text_layer`.
 use crate::{
+    engine::pdfium,
     store::lock,
     text::{pt_rect, pt_xy, rect_pt},
     CoreError, DocId, DocStore, EditOp, RectPt,
@@ -51,6 +52,7 @@ pub struct AnnotInfo {
     pub author: String,
     /// Raw "D:…": creation date, else modification date, else empty.
     pub date: String,
+    /// /C; `None` when the annotation has none.
     pub color: Option<Rgb>,
 }
 
@@ -105,11 +107,48 @@ fn line_rects(p: &PdfPage, from: (f32, f32), to: (f32, f32)) -> Result<Vec<RectP
     let mut out: Vec<RectPt> = vec![];
     for r in boxes[a.min(b)..=a.max(b)].iter().flatten() {
         match out.last_mut() {
-            Some(l) if r.y < l.y + l.h && l.y < r.y + r.h => *l = union(*l, *r),
+            // Centre test: loose boxes (~1.33 em) are taller than normal leading, so plain overlap joins lines.
+            Some(l) if (l.y..l.y + l.h).contains(&(r.y + r.h / 2.0)) => *l = union(*l, *r),
             _ => out.push(*r),
         }
     }
     Ok(out)
+}
+
+/// /C of every annotation, by page then index. PDFium reads /C only while there is no /AP, so this opens a
+/// throwaway copy and overwrites each /AP first (pdfium-render exposes no annotation handles). Caller holds `lock()`.
+fn colors(bytes: &[u8], pw: Option<&str>) -> Vec<Vec<Option<Rgb>>> {
+    let b = pdfium().bindings();
+    let doc = b.FPDF_LoadMemDocument64(bytes, pw);
+    if doc.is_null() {
+        return vec![];
+    }
+    let out = (0..b.FPDF_GetPageCount(doc))
+        .map(|i| {
+            let page = b.FPDF_LoadPage(doc, i);
+            if page.is_null() {
+                return vec![];
+            }
+            let v = (0..b.FPDFPage_GetAnnotCount(page))
+                .map(|j| {
+                    let a = b.FPDFPage_GetAnnot(page, j);
+                    if a.is_null() {
+                        return None;
+                    }
+                    b.FPDFAnnot_SetStringValue_str(a, "AP", "");
+                    let (mut r, mut g, mut bl, mut al) = (0, 0, 0, 0);
+                    // 0 = FPDFANNOT_COLORTYPE_Color (/C); pdfium-render keeps its bindgen constants private.
+                    let ok = b.is_true(b.FPDFAnnot_GetColor(a, 0, &mut r, &mut g, &mut bl, &mut al));
+                    b.FPDFPage_CloseAnnot(a);
+                    ok.then_some([r as u8, g as u8, bl as u8])
+                })
+                .collect();
+            b.FPDF_ClosePage(page);
+            v
+        })
+        .collect();
+    b.FPDF_CloseDocument(doc);
+    out
 }
 
 /// Sets bounds, author, both dates and color. Before any AP objects: PDFium refuses /C once an AP exists.
@@ -201,8 +240,8 @@ fn add(doc: &mut PdfDocument, page: u16, annot: NewAnnot, author: &str, when: Da
             let b = user(RectPt { x: at.0 - 75.0, y: at.1 - 20.0, w: 150.0, h: 40.0 })?;
             let c = PdfColor::new(color[0], color[1], color[2], 255);
             let mut a = p.annotations_mut().create_stamp_annotation().map_err(err)?;
+            a.set_contents(&label).map_err(err)?; // before meta: every string set rewrites /M with the clock
             meta(&mut a, b, author, when, color)?;
-            a.set_contents(&label).map_err(err)?;
             // shortcut: drawn in user space, so on a /Rotate page the label turns with the page and may overflow
             // a 150 pt box when long; measure/rotate the text if stamps on rotated pages matter
             a.objects_mut().create_path_object_rect(b, Some(c), Some(PdfPoints::new(2.0)), None).map_err(err)?;
@@ -216,7 +255,8 @@ fn add(doc: &mut PdfDocument, page: u16, annot: NewAnnot, author: &str, when: Da
 }
 
 /// Runs an annotation op on a scratch document (caller holds `lock()`), then writes the page's /AP.
-pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError> {
+/// `src`/`pw`: the bytes `doc` was loaded from.
+pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, count: u16, src: &[u8], pw: Option<&str>) -> Result<(), CoreError> {
     let no_such = || invalid("no such annotation");
     let page = match op {
         EditOp::AddAnnot { page, annot, author, when_ms } => {
@@ -234,7 +274,7 @@ pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(),
                 PdfPageAnnotationType::Text => a.set_contents(&text).map_err(err)?,
                 PdfPageAnnotationType::FreeText => {
                     // Recreated so PDFium regenerates the AP for the new text.
-                    // shortcut: /C is lost (PDFium cannot read it once an AP exists); PDFium's FreeText AP ignores it
+                    let color = colors(src, pw).get(page as usize).and_then(|v| v.get(index as usize)).copied().flatten();
                     let bounds = a.bounds().map_err(err)?;
                     let author = a.creator().unwrap_or_default();
                     let created = a.creation_date().and_then(|d| parse_date(&d));
@@ -243,6 +283,9 @@ pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(),
                     let mut n = p.annotations_mut().create_free_text_annotation(&text).map_err(err)?;
                     n.set_bounds(bounds).map_err(err)?;
                     n.set_creator(&author).map_err(err)?;
+                    if let Some(c) = color {
+                        n.set_stroke_color(PdfColor::new(c[0], c[1], c[2], 255)).map_err(err)?;
+                    }
                     if let Some(d) = created {
                         n.set_creation_date(d).map_err(err)?;
                     }
@@ -274,6 +317,7 @@ impl DocStore {
         use PdfPageAnnotationType as T;
         let e = self.docs.get(&id).ok_or(CoreError::UnknownDoc(id.0))?;
         let _g = lock();
+        let colors = colors(&e.bytes, e.password.as_deref());
         let mut out = vec![];
         for (pi, p) in e.doc.pages().iter().enumerate() {
             for (i, a) in p.annotations().iter().enumerate() {
@@ -298,9 +342,7 @@ impl DocStore {
                     contents: a.contents().unwrap_or_default(),
                     author: a.creator().unwrap_or_default(),
                     date: a.creation_date().or_else(|| a.modification_date()).unwrap_or_default(),
-                    // shortcut: PDFium refuses to read /C once an /AP exists (every saved annotation here), and
-                    // pdfium-render's fallback casts the annotation to a page object (UB), so never read it
-                    color: None,
+                    color: colors.get(pi).and_then(|v| v.get(i)).copied().flatten(),
                 });
             }
         }

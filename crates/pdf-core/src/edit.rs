@@ -17,7 +17,8 @@ pub enum EditOp {
     InsertFromBytes { at: u16, bytes: Vec<u8>, password: Option<String> },
     /// `when_ms`: Unix time in ms (pdf-core reads no clock: there is none on wasm32).
     AddAnnot { page: u16, annot: NewAnnot, author: String, when_ms: i64 },
-    /// Note and FreeText only.
+    /// Note and FreeText only. A FreeText is recreated (so PDFium redraws its appearance), which moves it to the
+    /// end of the page's /Annots: its index changes.
     SetAnnotText { page: u16, index: u32, text: String },
     DeleteAnnot { page: u16, index: u32 },
 }
@@ -78,7 +79,7 @@ fn pick(pages: &[u16], count: u16) -> Result<Vec<u16>, CoreError> {
 }
 
 /// Caller holds `lock()`.
-fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError> {
+fn apply(doc: &mut PdfDocument, op: EditOp, count: u16, src: &[u8], pw: Option<&str>) -> Result<(), CoreError> {
     use PdfPageRenderRotation::*;
     const TURNS: [PdfPageRenderRotation; 4] = [None, Degrees90, Degrees180, Degrees270];
     match op {
@@ -118,7 +119,7 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError>
             }
             doc.pages_mut().copy_page_range_from_document(&src, 0..=n - 1, at).map_err(corrupt)?;
         }
-        op => crate::annot::apply(doc, op, count)?,
+        op => crate::annot::apply(doc, op, count, src, pw)?,
     }
     Ok(())
 }
@@ -131,7 +132,7 @@ impl DocStore {
         let e = self.docs.get_mut(&id).ok_or(CoreError::UnknownDoc(id.0))?;
         let pw = e.password.as_deref();
         let mut scratch = pdfium().load_pdf_from_byte_slice(&e.bytes, pw).map_err(pdf_err(pw))?;
-        apply(&mut scratch, op, e.info.page_count)?;
+        apply(&mut scratch, op, e.info.page_count, &e.bytes, pw)?;
         let new = scratch.save_to_bytes().map_err(corrupt)?;
         drop(scratch);
         let (doc, info) = read_doc(id, e.info.path.clone(), new.clone(), pw)?;

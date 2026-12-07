@@ -50,6 +50,18 @@ fn has_ap(bytes: &[u8], page: u32) -> bool {
     })
 }
 
+/// /C of the first FreeText on page 0, read with lopdf.
+fn free_text_c(bytes: &[u8]) -> Option<Vec<f32>> {
+    let doc = lopdf::Document::load_mem(bytes).unwrap();
+    let p = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
+    let annots = doc.dereference(p.get(b"Annots").ok()?).ok()?.1.as_array().ok()?;
+    annots.iter().find_map(|a| {
+        let d = doc.dereference(a).ok()?.1.as_dict().ok()?;
+        (d.get(b"Subtype").ok()?.as_name().ok()? == b"FreeText").then_some(())?;
+        d.get(b"C").ok()?.as_array().ok()?.iter().map(|v| v.as_float().ok()).collect()
+    })
+}
+
 /// A non-white pixel inside `r` at scale 1.
 fn inked(s: &DocStore, id: DocId, page: u16, r: RectPt) -> bool {
     let img = s.render_page(id, page, 1.0, Rotation::R0).unwrap();
@@ -106,6 +118,8 @@ fn each_kind_roundtrips_with_ap() {
         }
         assert_eq!((a.contents.as_str(), a.author.as_str()), (contents, "Uji"), "{kind:?}");
         assert!(a.date.starts_with("D:2026"), "{kind:?}: {}", a.date);
+        let want_color = if matches!(kind, AnnotKind::Highlight | AnnotKind::Underline | AnnotKind::StrikeOut) { [255, 255, 0] } else { RED };
+        assert_eq!(a.color, Some(want_color), "{kind:?}");
         assert!(has_ap(s.bytes(id).unwrap(), 0), "{kind:?}: no AP");
         assert!(inked(&s, id, 0, a.rect), "{kind:?}: not drawn");
     }
@@ -120,6 +134,17 @@ fn markup_rects_follow_text() {
     assert!((r[0].x - 72.0).abs() <= 1.0 && r[0].w > 100.0 && r[0].w < 140.0, "{r:?}");
     assert!(on_line(r[0], run), "{r:?} vs {run:?}");
     assert!(s.markup_rects(id, 0, (300.0, 500.0), (300.0, 500.0)).unwrap().is_empty());
+}
+
+#[test]
+fn markup_rects_split_per_line() {
+    let (s, id) = open("two-lines.pdf");
+    let runs = s.text_layer(id, 0).unwrap();
+    let r = s.markup_rects(id, 0, (150.0, 73.0), (150.0, 101.0)).unwrap();
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert!(r[0].y < r[1].y && (r[1].x - 72.0).abs() <= 1.0 && r[0].x > 140.0, "{r:?}");
+    let centre = |r: RectPt| r.y + r.h / 2.0;
+    assert!((centre(r[0]) - centre(runs[0].rect)).abs() < 6.0 && (centre(r[1]) - centre(runs.last().unwrap().rect)).abs() < 6.0, "{r:?} vs runs");
 }
 
 #[test]
@@ -159,6 +184,8 @@ fn set_text_updates_note_and_free_text() {
     assert_eq!((free.1.kind, &free.1.author, &free.1.date), (AnnotKind::FreeText, &free.0.author, &free.0.date));
     assert!(near(free.1.rect, free.0.rect), "{:?}", free.1.rect);
     assert!(has_ap(s.bytes(id).unwrap(), 0));
+    assert_eq!(free.1.color, Some(RED));
+    assert_eq!(free_text_c(s.bytes(id).unwrap()), Some(vec![1.0, 0.0, 0.0]), "/C kept in the file");
 
     let hl = NewAnnot::Markup { style: MarkupStyle::Highlight, from: (72.0, 70.0), to: (200.0, 70.0), color: RED };
     add(&mut s, id, 0, hl).unwrap();

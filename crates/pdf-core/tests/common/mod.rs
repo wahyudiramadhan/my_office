@@ -139,6 +139,17 @@ pub fn write_annotated_pdf(path: &Path) {
     d.save(path).unwrap();
 }
 
+/// One page, two lines of Helvetica 24 with 28 pt leading (baselines 82 and 110 pt from the top).
+pub fn write_two_lines_pdf(path: &Path) {
+    let mut d = text_doc(&[(595.0, 842.0, "x")], None, false);
+    for o in d.objects.values_mut() {
+        if let Object::Stream(st) = o {
+            st.set_plain_content(b"BT /F1 24 Tf 72 760 Td (Baris pertama di sini) Tj 0 -28 Td (Baris kedua di sini) Tj ET".to_vec());
+        }
+    }
+    d.save(path).unwrap();
+}
+
 /// Writes every fixture into `dir` (encryption done by lopdf, no qpdf needed).
 pub fn regenerate_fixtures(dir: &Path) {
     let title = Some("Contoh Tiga Halaman");
@@ -189,4 +200,5 @@ pub fn regenerate_fixtures(dir: &Path) {
     std::fs::write(dir.join("corrupt.pdf"), &bytes[..200]).unwrap();
     std::fs::write(dir.join("not-pdf.txt"), "bukan pdf").unwrap();
     write_annotated_pdf(&dir.join("annotated.pdf"));
+    write_two_lines_pdf(&dir.join("two-lines.pdf"));
 }
