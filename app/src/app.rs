@@ -13,7 +13,7 @@ use crate::{
     sidebar::{flatten_outline, toggle_row},
     HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
-use pdf_core::{DocId, OutlineItem, RenderedPage, Rotation, TextRun};
+use pdf_core::{DocId, DocInfo, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{
     cell::RefCell,
@@ -371,6 +371,29 @@ fn refresh_tabs(ui: &MainWindow, st: &AppState) {
     ui.set_active_tab(st.tabs.active.map_or(-1, |d| d.0 as i32));
 }
 
+/// What the active tab must do to match the mode bar.
+fn read_step(ui: &MainWindow) -> TabAction {
+    if ui.get_mode() == "read" { TabAction::EnterRead } else { TabAction::LeaveRead }
+}
+
+fn set_tools(ui: &MainWindow, mode: &str) {
+    let items: Vec<_> = crate::commands::tools(crate::commands::Mode::from_str(mode)).into_iter().map(crate::icons::command_item).collect();
+    ui.set_tools(ModelRc::new(VecModel::from(items)));
+}
+
+/// Text of the Info popup: file name, page count and the size of page 1.
+fn info_text(d: &DocInfo) -> String {
+    let name = d.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let n = d.page_count;
+    let mut t = format!("{name}\n{n} {}", if n == 1 { "page" } else { "pages" });
+    if let Some(p) = d.pages.first() {
+        let (w, h) = (p.width_pt, p.height_pt);
+        let mm = |v: f32| (v * 25.4 / 72.0).round();
+        t += &format!("\n{} × {} mm\n{:.2} × {:.2} in", mm(w), mm(h), w / 72.0, h / 72.0);
+    }
+    t
+}
+
 /// Applies a tab action that changes which document shows (activate, next, close) and brings the view along.
 fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
     let (before, page) = {
@@ -383,6 +406,10 @@ fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
             s.cache.drop_doc(id);
             s.outlines.remove(&id);
             forget_doc(&mut s, id);
+        }
+        // a tab left in Read mode comes back to its own mode once Read is off
+        if s.tabs.active != before {
+            s.tabs.apply(read_step(ui));
         }
         (before, s.tabs.active_tab().map(|t| (t.doc.id, t.page)))
     };
@@ -566,6 +593,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     ui.set_search_open(true);
                 }
                 s.tabs.apply(TabAction::Open(info));
+                s.tabs.apply(read_step(ui));
                 refresh_tabs(ui, &s);
                 s.scroll_y = 0.0;
                 ui.set_scroll_y(0.0);
@@ -882,7 +910,17 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             ui.set_show_home(st.borrow().tabs.active.is_none());
         }
         ThemeToggle => ui.invoke_toggle_theme(),
-        Palette | Organize | Info => toast(find(id).map_or(id, |c| c.title)),
+        Info => {
+            let text = st.borrow().tabs.active_tab().map(|t| info_text(&t.doc));
+            match text {
+                Some(t) if !ui.get_show_home() => {
+                    ui.set_info_text(t.into());
+                    ui.invoke_open_info();
+                }
+                _ => toast("Document properties"),
+            }
+        }
+        Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
     }
 }
 
@@ -942,6 +980,12 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         };
         let p = current_page(st).map_or(0, |(p, _)| p);
         act(&ui, st, |_| Some(TabAction::SetMode(m)), false);
+        goto_page(&ui, st, p);
+    });
+    on!(on_mode_changed, |ui, st, m| {
+        set_tools(&ui, &m);
+        let p = current_page(st).map_or(0, |(p, _)| p);
+        act(&ui, st, |_| Some(read_step(&ui)), false);
         goto_page(&ui, st, p);
     });
     on!(on_goto_page, |ui, st, n| goto_page(&ui, st, n as i64 - 1));
@@ -1028,6 +1072,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         true
     });
 
+    set_tools(ui, "all");
+    ui.set_about_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_find_shortcut(crate::commands::shortcut_label("Mod+K", cfg!(target_os = "macos")).into());
     ui.set_theme(crate::settings::load().theme.into());
     ui.on_theme_changed(|t| {
         if let Err(e) = crate::settings::save(&crate::settings::Settings { theme: t.into() }) {
@@ -1079,5 +1126,25 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     refresh_recent(ui, &s);
     if let (Some(path), Some(w)) = (file, &s.worker) {
         w.send(Request::Open { path, password: None });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pdf_core::PageSize;
+
+    #[test]
+    fn info_text_a4() {
+        let d = DocInfo {
+            id: DocId(1),
+            path: "/x/a.pdf".into(),
+            title: None,
+            page_count: 3,
+            pages: vec![PageSize { width_pt: 595.28, height_pt: 841.89 }],
+        };
+        let t = info_text(&d);
+        assert!(t.contains("a.pdf") && t.contains("3 pages"), "{t}");
+        assert!(t.contains("210 × 297 mm") && t.contains("8.27 × 11.69 in"), "{t}");
     }
 }

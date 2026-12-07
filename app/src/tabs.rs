@@ -8,11 +8,13 @@ pub struct Tab {
     pub rotation: Rotation,
     pub mode: ViewMode,
     pub page: u16,
+    /// View mode to restore when Read mode ends.
+    pub read_prev: Option<ViewMode>,
 }
 
 impl Tab {
     fn new(doc: DocInfo) -> Self {
-        Tab { doc, zoom: 1.0, fit: Fit::Width, rotation: Rotation::R0, mode: ViewMode::Continuous, page: 0 }
+        Tab { doc, zoom: 1.0, fit: Fit::Width, rotation: Rotation::R0, mode: ViewMode::Continuous, page: 0, read_prev: None }
     }
 }
 
@@ -32,6 +34,8 @@ pub enum TabAction {
     SetMode(ViewMode),
     SetPage(u16),
     NextTab,
+    EnterRead,
+    LeaveRead,
 }
 
 impl Tabs {
@@ -96,6 +100,19 @@ impl Tabs {
             TabAction::SetPage(p) => {
                 if let Some(t) = self.active_mut() {
                     t.page = p.min(t.doc.page_count.saturating_sub(1));
+                }
+            }
+            TabAction::EnterRead => {
+                if let Some(t) = self.active_mut() {
+                    t.read_prev.get_or_insert(t.mode);
+                    t.mode = ViewMode::TwoPage;
+                }
+            }
+            TabAction::LeaveRead => {
+                if let Some(t) = self.active_mut() {
+                    if let Some(m) = t.read_prev.take() {
+                        t.mode = m;
+                    }
                 }
             }
             TabAction::NextTab => {
@@ -181,6 +198,26 @@ mod tests {
         t.apply(TabAction::SetPage(40));
         assert_eq!(t.active_tab().unwrap().page, 4);
         Tabs::default().apply(TabAction::SetPage(1)); // no-op without tabs
+    }
+
+    #[test]
+    fn read_mode_restores_per_tab() {
+        let mut t = Tabs::default();
+        t.apply(TabAction::Open(doc(1, 5)));
+        t.apply(TabAction::Open(doc(2, 5)));
+        t.apply(TabAction::Activate(DocId(1)));
+        t.apply(TabAction::EnterRead);
+        assert_eq!(t.active_tab().unwrap().mode, ViewMode::TwoPage);
+        t.apply(TabAction::Activate(DocId(2)));
+        t.apply(TabAction::SetMode(ViewMode::Single));
+        t.apply(TabAction::EnterRead);
+        t.apply(TabAction::EnterRead); // idempotent: must not overwrite read_prev
+        assert_eq!(t.active_tab().unwrap().mode, ViewMode::TwoPage);
+        t.apply(TabAction::LeaveRead);
+        assert_eq!(t.active_tab().unwrap().mode, ViewMode::Single);
+        t.apply(TabAction::Activate(DocId(1)));
+        t.apply(TabAction::LeaveRead);
+        assert_eq!(t.active_tab().unwrap().mode, ViewMode::Continuous);
     }
 
     #[test]

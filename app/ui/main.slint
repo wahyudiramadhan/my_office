@@ -5,6 +5,7 @@ import { Home, RecentRow } from "home.slint";
 import { CommandItem } from "commands.slint";
 import { Toast } from "toast.slint";
 import { TabRow, TopBar } from "topbar.slint";
+import { ModeBar } from "modebar.slint";
 
 export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -80,6 +81,13 @@ export component MainWindow inherits Window {
     callback recent-query-changed(string);
     callback go-home();
     callback run-command(string /* command id */);
+    in-out property <string> mode <=> modebar.mode;
+    callback mode-changed <=> modebar.mode-changed;
+    in property <[CommandItem]> tools;
+    in property <string> info-text <=> modebar.info-text;
+    in property <string> about-version <=> modebar.about-version;
+    in property <string> find-shortcut <=> modebar.find-shortcut;
+    public function open-info() { modebar.open-info(); }
     in property <[TabRow]> tabs;
     in property <int> active-tab: -1; // DocId.0, -1 = none
     callback activate-tab(int);
@@ -131,6 +139,10 @@ export component MainWindow inherits Window {
                 reject
             }
             VerticalLayout {
+                modebar := ModeBar {
+                    height: 40px;
+                    run-command(id) => { root.run-command(id); }
+                }
                 toolbar := Toolbar { }
                 HorizontalLayout {
                     vertical-stretch: 1;
