@@ -2909,15 +2909,16 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
 name = "my-office-web"
 version = "0.1.0"
 dependencies = [
- "pdf-core",
+ "my-office",
  "slint",
- "slint-build",
  "wasm-bindgen",
 ]
 

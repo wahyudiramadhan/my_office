@@ -586,8 +586,13 @@ fn copy_selection(st: &AppState) -> bool {
     let Some((d, page, a, b)) = st.selection else { return false };
     let Some(Some(runs)) = st.text.get(&(d, page)) else { return false };
     let text = selected_text(runs, a, b);
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
         eprintln!("cannot copy to the clipboard: {e}");
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(w) = web_sys::window() {
+        let _ = w.navigator().clipboard().write_text(&text); // promise: the browser reports failures itself
     }
     true
 }
@@ -633,6 +638,23 @@ pub fn pdfium_dir() -> PathBuf {
     std::env::var_os("PDFIUM_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vendor/pdfium").join(pdf_core::platform_dir()))
+}
+
+/// Web: opens a file the browser handed over (no filesystem). No-op before `setup`.
+pub fn open_bytes(name: String, bytes: Vec<u8>) {
+    let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
+    let s = st.borrow();
+    if let Some(w) = &s.worker {
+        w.send(Request::OpenBytes { name, bytes, password: None });
+    }
+}
+
+/// Clicks the page's hidden `<input id="file">`; index.html passes the chosen file to `open_bytes`.
+#[cfg(target_arch = "wasm32")]
+pub fn pick_file_web() -> bool {
+    use wasm_bindgen::JsCast;
+    let input = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("file"));
+    input.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()).map(|e| e.click()).is_some()
 }
 
 /// Wires callbacks and the worker; opens `file` (from the command line) if given.
@@ -740,6 +762,11 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         search_query_changed(&ui, st, String::new());
     });
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
+        // shortcut: web only until Task 11 brings the open dialog to both targets
+        #[cfg(target_arch = "wasm32")]
+        if resolve(&key, ctrl, shift) == Some(Shortcut::Open) {
+            return pick_file_web();
+        }
         let Some((p, n)) = current_page(st) else { return false };
         let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
         match resolve(&key, ctrl, shift) {
@@ -759,15 +786,12 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         true
     });
 
-    if let Some(f) = crate::settings::settings_file() {
-        ui.set_theme(crate::settings::load_settings(&f).theme.into());
-        ui.on_theme_changed(move |t| {
-            let s = crate::settings::Settings { theme: t.into() };
-            if let Err(e) = crate::settings::save_settings(&f, &s) {
-                eprintln!("cannot save settings: {e}");
-            }
-        });
-    }
+    ui.set_theme(crate::settings::load().theme.into());
+    ui.on_theme_changed(|t| {
+        if let Err(e) = crate::settings::save(&crate::settings::Settings { theme: t.into() }) {
+            eprintln!("cannot save settings: {e}");
+        }
+    });
 
     let s = st.borrow();
     if let (Some(path), Some(w)) = (file, &s.worker) {

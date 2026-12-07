@@ -2,17 +2,23 @@ use crate::page_cache::PageKey;
 use pdf_core::{CoreError, DocId, DocInfo, DocStore, OutlineItem, RenderedPage, SearchResult, TextRun};
 use std::{
     collections::{HashSet, VecDeque},
-    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
+    sync::Arc,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Condvar, Mutex, MutexGuard,
+        mpsc, Condvar, Mutex, MutexGuard,
     },
     thread::JoinHandle,
 };
 
 pub enum Request {
     Open { path: PathBuf, password: Option<String> },
+    /// Web: the file's bytes (no filesystem). Answered with `Opened(.., PathBuf::from(name))`.
+    OpenBytes { name: String, bytes: Vec<u8>, password: Option<String> },
     Close(DocId),
     Render(PageKey),
     Outline(DocId),
@@ -39,6 +45,7 @@ pub fn take_next(queue: &mut VecDeque<Request>, wanted: &HashSet<PageKey>) -> Op
     None
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Shared {
     queue: Mutex<VecDeque<Request>>,
@@ -47,10 +54,12 @@ struct Shared {
     quit: AtomicBool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -59,6 +68,9 @@ pub struct Worker {
 fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
     Some(match r {
         Request::Open { path, password } => Response::Opened(store.open(&path, password.as_deref()), path),
+        Request::OpenBytes { name, bytes, password } => {
+            Response::Opened(store.open_bytes(&name, bytes, password.as_deref()), PathBuf::from(name))
+        }
         Request::Close(id) => {
             let _ = store.close(id);
             return None;
@@ -77,10 +89,12 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
 }
 
 /// The response reported if handling `r` panics (every request but Close gets one).
+#[cfg(not(target_arch = "wasm32"))]
 fn panicked(r: &Request) -> Option<Response> {
     let e = || CoreError::Corrupt("internal error while handling request".into());
     Some(match r {
         Request::Open { path, .. } => Response::Opened(Err(e()), path.clone()),
+        Request::OpenBytes { name, .. } => Response::Opened(Err(e()), PathBuf::from(name)),
         Request::Close(_) => return None,
         Request::Render(k) => Response::Rendered(*k, Err(e())),
         Request::Outline(id) => Response::Outline(*id, Err(e())),
@@ -89,6 +103,7 @@ fn panicked(r: &Request) -> Option<Response> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Worker {
     /// The thread owns the `DocStore`; fails if PDFium cannot be loaded from `lib_dir`.
     pub fn spawn(lib_dir: PathBuf, sink: impl Fn(Response) + Send + 'static) -> Result<Worker, CoreError> {
@@ -142,6 +157,7 @@ impl Worker {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Worker {
     fn drop(&mut self) {
         self.shared.quit.store(true, Ordering::SeqCst);
@@ -150,6 +166,59 @@ impl Drop for Worker {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// Web: no threads. Requests run on the UI thread, one per timer tick, so the UI stays responsive.
+#[cfg(target_arch = "wasm32")]
+pub struct Worker {
+    shared: std::rc::Rc<WebShared>,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct WebShared {
+    queue: std::cell::RefCell<VecDeque<Request>>,
+    wanted: std::cell::RefCell<HashSet<PageKey>>,
+    store: std::cell::RefCell<DocStore>,
+    sink: Box<dyn Fn(Response)>,
+    timer: slint::Timer,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Worker {
+    /// `lib_dir` is unused: the PDFium module must already be bound from JS (`initialize_pdfium_render`).
+    pub fn spawn(lib_dir: PathBuf, sink: impl Fn(Response) + Send + 'static) -> Result<Worker, CoreError> {
+        pdf_core::init(&lib_dir)?;
+        let shared = std::rc::Rc::new(WebShared {
+            queue: Default::default(),
+            wanted: Default::default(),
+            store: std::cell::RefCell::new(DocStore::new()),
+            sink: Box::new(sink),
+            timer: slint::Timer::default(),
+        });
+        Ok(Worker { shared })
+    }
+
+    pub fn send(&self, r: Request) {
+        self.shared.queue.borrow_mut().push_back(r);
+        if self.shared.timer.running() {
+            return;
+        }
+        let weak = std::rc::Rc::downgrade(&self.shared);
+        self.shared.timer.start(slint::TimerMode::Repeated, std::time::Duration::ZERO, move || {
+            let Some(s) = weak.upgrade() else { return };
+            let next = take_next(&mut s.queue.borrow_mut(), &s.wanted.borrow());
+            let Some(req) = next else {
+                s.timer.stop();
+                return;
+            };
+            let resp = handle(&mut s.store.borrow_mut(), req);
+            resp.into_iter().for_each(&s.sink);
+        });
+    }
+
+    pub fn set_wanted(&self, keys: HashSet<PageKey>) {
+        *self.shared.wanted.borrow_mut() = keys;
     }
 }
 

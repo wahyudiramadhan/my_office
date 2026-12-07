@@ -11,11 +11,8 @@
 </head>
 <body>
   <canvas id="canvas"></canvas>
-  <input type="file" id="file" accept="application/pdf,.pdf" hidden>
-  <script>
-    const t0 = performance.now();
-    window.pick_pdf_file = () => document.getElementById("file").click();
-  </script>
+  <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+  <script>const t0 = performance.now();</script>
   <script src="pdfium.js" defer></script>
   <script type="module">
     // PDFium loads after the UI is up (it is the large download).
@@ -29,9 +26,9 @@
       if (!app.initialize_pdfium_render(pdfium, app, false)) throw new Error("PDFium binding failed");
       app.pdfium_ready();
       console.log(`pdfium ready in ${Math.round(performance.now() - t0)} ms`);
+      // Ctrl/Cmd+O in the app clicks this input.
       document.getElementById("file").addEventListener("change", async (e) => {
-        const f = e.target.files[0];
-        if (f) app.open_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
+        for (const f of e.target.files) app.open_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
         e.target.value = "";
       });
     });
