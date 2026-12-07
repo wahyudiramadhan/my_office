@@ -30,12 +30,16 @@ fn ap_report(bytes: &[u8]) -> Vec<(String, bool)> {
         .map(|a| {
             let d = doc.dereference(a).unwrap().1.as_dict().unwrap();
             let sub = String::from_utf8_lossy(d.get(b"Subtype").unwrap().as_name().unwrap()).into_owned();
+            // /AP /N must resolve to a stream with non-empty decoded content (an empty AP is as bad as none).
             let ap = d
                 .get(b"AP")
                 .ok()
                 .and_then(|o| doc.dereference(o).ok())
                 .and_then(|(_, o)| o.as_dict().ok())
-                .map(|ap| ap.has(b"N"))
+                .and_then(|ap| ap.get(b"N").ok())
+                .and_then(|n| doc.dereference(n).ok())
+                .and_then(|(_, o)| o.as_stream().ok())
+                .map(|s| !s.decompressed_content().unwrap_or_else(|_| s.content.clone()).is_empty())
                 .unwrap_or(false);
             (sub, ap)
         })
@@ -184,6 +188,8 @@ fn annotation_appearance_streams() {
         // (FreeText included, so no Stamp fallback is needed). Reopened files draw the annotation either way.
         assert_eq!(row[0].0, matches!(name, "ink" | "stamp"), "{name}: AP without render");
         assert!(row[1].0, "{name}: AP after render");
-        assert!(row[0].1 > 0 && row[1].1 > 0, "{name}: nothing drawn");
+        // Floors sit well under observed counts (see table); highlight's 45k vs 79 px catches degenerate quads.
+        let min = match name { "highlight" => 10_000, "free_text" | "stamp" | "text_note" | "square" => 1_000, _ => 500 };
+        assert!(row[0].1 > min && row[1].1 > min, "{name}: drawn px below {min}");
     }
 }
