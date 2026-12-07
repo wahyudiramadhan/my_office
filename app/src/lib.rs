@@ -8,6 +8,8 @@ pub mod open_flow;
 pub mod organize;
 pub mod page_cache;
 pub mod recent;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod save;
 pub mod search_nav;
 pub mod settings;
 pub mod shortcuts;
