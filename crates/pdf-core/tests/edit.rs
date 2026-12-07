@@ -53,6 +53,16 @@ fn rotate_ccw_wraps() {
 }
 
 #[test]
+fn rotate_by_zero_turns_is_rejected() {
+    let (mut s, id) = open("hello-3p.pdf");
+    for q in [0, 4, -4] {
+        let err = s.edit(id, rotate(vec![0], q)).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidEdit(_)), "{err:?}");
+    }
+    assert!(!s.is_dirty(id) && !s.can_undo(id));
+}
+
+#[test]
 fn delete_pages_updates_info() {
     let (mut s, id) = open("hello-3p.pdf");
     let before = text(&s, id, 1);

@@ -78,7 +78,11 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError>
     const TURNS: [PdfPageRenderRotation; 4] = [None, Degrees90, Degrees180, Degrees270];
     match op {
         EditOp::RotatePages { pages, quarter_turns } => {
-            for i in pick(&pages, count)? {
+            let v = pick(&pages, count)?;
+            if quarter_turns.rem_euclid(4) == 0 {
+                return Err(CoreError::InvalidEdit("no rotation".into()));
+            }
+            for i in v {
                 let mut p = doc.pages().get(i).map_err(corrupt)?;
                 let cur = p.rotation().map_err(corrupt)?;
                 let cur = TURNS.iter().position(|r| *r == cur).unwrap_or(0) as i32;
@@ -103,6 +107,9 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError>
             let n = src.pages().len();
             if n == 0 {
                 return Err(CoreError::InvalidEdit("no pages to insert".into()));
+            }
+            if count as u32 + n as u32 > u16::MAX as u32 {
+                return Err(CoreError::InvalidEdit("too many pages".into()));
             }
             doc.pages_mut().copy_page_range_from_document(&src, 0..=n - 1, at).map_err(corrupt)?;
         }
