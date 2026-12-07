@@ -108,4 +108,8 @@ Untuk **membaca**, ditambah `annotations(page)`, `form_fields()`, `attachments()
 - **Simpan incremental belum bisa dipakai.** `pdfium-render` 0.8.37 menyimpan dengan `flags = 0` (tulis penuh), dan handle `FPDF_DOCUMENT` hanya `pub(crate)`, jadi `FPDF_SaveAsCopy(..., FPDF_INCREMENTAL)` tidak bisa dipanggil tanpa mem-patch crate itu. Plan engine memakai **fallback dari risiko 1**: snapshot byte penuh (maks 20 langkah / 256 MiB). Perilaku 2 (byte asli tidak diubah sebelum Save, Save atomik) tetap berlaku. Yang hilang hanya sifat "menambah revisi", yang penting untuk menjaga tanda tangan digital. Ini dikerjakan ulang di plan tanda tangan (patch kecil `pdfium-render` atau kontribusi upstream).
 - **Simpan di wasm gagal** (sudah terbukti di `blank_a4_pdf`). Semua edit di web tetap "Segera" sampai build PDFium wasm diganti.
 - **`MovePages` ditunda.** Grid Organize di spec layout belum punya drag untuk menyusun ulang halaman.
-- Hasil uji coba Task 1 plan engine ditulis di bawah ini.
+- Hasil uji coba Task 1 plan engine (`crates/pdf-core/tests/edit_spike.rs`, build release, desktop):
+  - **Simpan penuh lalu buka ulang aman.** Rotasi halaman 0 (90°), jumlah halaman (3), dan teks halaman 2 tetap utuh.
+  - **Biaya buka ulang (risiko 2) jauh di bawah batas.** Dokumen 102 halaman (34 salinan `hello-3p.pdf`, 34 KB): simpan + buka ulang di bawah 1 ms (batas 1500 ms). Fixture ini kecil dan hanya teks, jadi angka ini belum mewakili file besar berisi gambar. Task 2 tetap boleh membuka ulang setelah tiap edit; ukur lagi dengan file nyata. Web belum diukur (simpan wasm gagal).
+  - **Enkripsi tetap terjaga.** `encrypted.pdf` disimpan penuh dengan password-nya, hasilnya tetap minta password (`PasswordError` tanpa password) dan terbuka dengan password yang sama. Jadi `CoreError::EncryptionLost` tidak dipakai di Task 2.
+  - **Risiko 4 (form) ditunda ke plan form:** belum ada fixture form, jadi `checkbox_set_updates_value` tidak ditulis.
