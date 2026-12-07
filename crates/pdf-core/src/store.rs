@@ -190,6 +190,12 @@ impl DocStore {
         Ok(())
     }
 
+    /// Web Save As: only the shown name changes; the filesystem is not touched.
+    pub fn rename(&mut self, id: DocId, name: &str) -> Result<(), CoreError> {
+        self.docs.get_mut(&id).ok_or(CoreError::UnknownDoc(id.0))?.info.path = PathBuf::from(name);
+        Ok(())
+    }
+
     pub fn info(&self, id: DocId) -> Result<&DocInfo, CoreError> {
         self.docs.get(&id).map(|e| &e.info).ok_or(CoreError::UnknownDoc(id.0))
     }

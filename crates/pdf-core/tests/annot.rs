@@ -1,0 +1,200 @@
+mod common;
+use common::{fixture, store};
+use pdf_core::{AnnotInfo, AnnotKind, CoreError, DocId, DocStore, EditOp, MarkupStyle, NewAnnot, RectPt, Rotation};
+
+const WHEN: i64 = 1_796_634_000_000; // 2026-12-07 09:00 UTC
+const RED: [u8; 3] = [255, 0, 0];
+
+fn open(name: &str) -> (DocStore, DocId) {
+    let mut s = store();
+    let id = s.open(&fixture(name), None).unwrap().id;
+    (s, id)
+}
+
+fn add(s: &mut DocStore, id: DocId, page: u16, annot: NewAnnot) -> Result<(), CoreError> {
+    s.edit(id, EditOp::AddAnnot { page, annot, author: "Uji".into(), when_ms: WHEN }).map(|_| ())
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> RectPt {
+    RectPt { x, y, w, h }
+}
+
+fn near(a: RectPt, b: RectPt) -> bool {
+    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(p, q)| (p - q).abs() <= 1.0)
+}
+
+/// `a` lies on `run`'s line: horizontally inside it, vertical centre inside it. Markup uses loose char boxes
+/// (font ascent/descent), which are taller and start at the glyph origin, unlike the run's tight box.
+fn on_line(a: RectPt, run: RectPt) -> bool {
+    let cy = a.y + a.h / 2.0;
+    a.x >= run.x - 2.0 && a.x + a.w <= run.x + run.w + 1.0 && cy > run.y && cy < run.y + run.h && a.h < 2.0 * run.h
+}
+
+/// Every /Annots entry of `page` has a non-empty /AP /N stream.
+fn has_ap(bytes: &[u8], page: u32) -> bool {
+    let doc = lopdf::Document::load_mem(bytes).unwrap();
+    let p = doc.get_dictionary(doc.get_pages()[&(page + 1)]).unwrap();
+    let Ok(annots) = p.get(b"Annots").and_then(|o| doc.dereference(o).map(|(_, o)| o)).and_then(|o| o.as_array()) else {
+        return true;
+    };
+    annots.iter().all(|a| {
+        let d = doc.dereference(a).unwrap().1.as_dict().unwrap();
+        d.get(b"AP")
+            .ok()
+            .and_then(|o| doc.dereference(o).ok())
+            .and_then(|(_, o)| o.as_dict().ok())
+            .and_then(|ap| ap.get(b"N").ok())
+            .and_then(|n| doc.dereference(n).ok())
+            .and_then(|(_, o)| o.as_stream().ok())
+            .is_some_and(|s| !s.decompressed_content().unwrap_or_else(|_| s.content.clone()).is_empty())
+    })
+}
+
+/// A non-white pixel inside `r` at scale 1.
+fn inked(s: &DocStore, id: DocId, page: u16, r: RectPt) -> bool {
+    let img = s.render_page(id, page, 1.0, Rotation::R0).unwrap();
+    let (x0, y0) = (r.x.max(0.0) as u32, r.y.max(0.0) as u32);
+    let (x1, y1) = (((r.x + r.w) as u32).min(img.width), ((r.y + r.h) as u32).min(img.height));
+    (y0..y1).any(|y| (x0..x1).any(|x| img.rgba[((y * img.width + x) * 4) as usize..][..3] != [255, 255, 255]))
+}
+
+#[test]
+fn each_kind_roundtrips_with_ap() {
+    let markup = |style| (NewAnnot::Markup { style, from: (72.0, 70.0), to: (200.0, 70.0), color: [255, 255, 0] }, None, "");
+    let cases: Vec<(NewAnnot, Option<RectPt>, &str)> = vec![
+        (NewAnnot::Note { at: (300.0, 300.0), text: "Catatan".into(), color: RED }, Some(rect(300.0, 300.0, 20.0, 20.0)), "Catatan"),
+        markup(MarkupStyle::Highlight),
+        markup(MarkupStyle::Underline),
+        markup(MarkupStyle::StrikeOut),
+        (
+            NewAnnot::Ink { points: vec![(100.0, 400.0), (150.0, 420.0), (200.0, 410.0)], color: RED },
+            Some(rect(98.0, 398.0, 104.0, 24.0)),
+            "",
+        ),
+        (NewAnnot::Square { rect: rect(100.0, 500.0, 100.0, 50.0), color: RED }, Some(rect(100.0, 500.0, 100.0, 50.0)), ""),
+        (
+            NewAnnot::FreeText { rect: rect(100.0, 600.0, 150.0, 40.0), text: "Kotak".into(), color: RED },
+            Some(rect(100.0, 600.0, 150.0, 40.0)),
+            "Kotak",
+        ),
+        (
+            NewAnnot::Stamp { at: (400.0, 200.0), label: "DISETUJUI".into(), color: RED },
+            Some(rect(325.0, 180.0, 150.0, 40.0)),
+            "DISETUJUI",
+        ),
+    ];
+    let kinds = [
+        AnnotKind::Note,
+        AnnotKind::Highlight,
+        AnnotKind::Underline,
+        AnnotKind::StrikeOut,
+        AnnotKind::Ink,
+        AnnotKind::Square,
+        AnnotKind::FreeText,
+        AnnotKind::Stamp,
+    ];
+    for ((annot, want, contents), kind) in cases.into_iter().zip(kinds) {
+        let (mut s, id) = open("hello-3p.pdf");
+        add(&mut s, id, 0, annot).unwrap();
+        let list = s.annotations(id).unwrap();
+        assert_eq!(list.len(), 1, "{kind:?}: {list:?}");
+        let a = &list[0];
+        assert_eq!((a.kind, a.page, a.index), (kind, 0, 0));
+        match want {
+            Some(w) => assert!(near(a.rect, w), "{kind:?}: {:?} vs {w:?}", a.rect),
+            None => assert!(on_line(a.rect, s.text_layer(id, 0).unwrap()[0].rect), "{kind:?}: {:?}", a.rect),
+        }
+        assert_eq!((a.contents.as_str(), a.author.as_str()), (contents, "Uji"), "{kind:?}");
+        assert!(a.date.starts_with("D:2026"), "{kind:?}: {}", a.date);
+        assert!(has_ap(s.bytes(id).unwrap(), 0), "{kind:?}: no AP");
+        assert!(inked(&s, id, 0, a.rect), "{kind:?}: not drawn");
+    }
+}
+
+#[test]
+fn markup_rects_follow_text() {
+    let (s, id) = open("hello-3p.pdf");
+    let run = s.text_layer(id, 0).unwrap()[0].rect;
+    let r = s.markup_rects(id, 0, (72.0, 70.0), (200.0, 70.0)).unwrap();
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert!((r[0].x - 72.0).abs() <= 1.0 && r[0].w > 100.0 && r[0].w < 140.0, "{r:?}");
+    assert!(on_line(r[0], run), "{r:?} vs {run:?}");
+    assert!(s.markup_rects(id, 0, (300.0, 500.0), (300.0, 500.0)).unwrap().is_empty());
+}
+
+#[test]
+fn markup_without_text_is_rejected() {
+    let (mut s, id) = open("hello-3p.pdf");
+    let annot = NewAnnot::Markup { style: MarkupStyle::Highlight, from: (300.0, 500.0), to: (310.0, 510.0), color: RED };
+    assert!(matches!(add(&mut s, id, 0, annot), Err(CoreError::InvalidEdit(_))));
+    assert!(!s.can_undo(id));
+}
+
+#[test]
+fn square_roundtrip_on_offset_box_and_rotated_page() {
+    let want = rect(50.0, 60.0, 100.0, 40.0);
+    let (mut s, id) = open("offset-box.pdf");
+    add(&mut s, id, 0, NewAnnot::Square { rect: want, color: RED }).unwrap();
+    let got = s.annotations(id).unwrap()[0].rect;
+    assert!(near(got, want), "offset: {got:?}");
+
+    let (mut s, id) = open("hello-3p.pdf");
+    s.edit(id, EditOp::RotatePages { pages: vec![0], quarter_turns: 1 }).unwrap();
+    add(&mut s, id, 0, NewAnnot::Square { rect: want, color: RED }).unwrap();
+    let got = s.annotations(id).unwrap()[0].rect;
+    assert!(near(got, want), "rotated: {got:?}");
+}
+
+#[test]
+fn set_text_updates_note_and_free_text() {
+    let (mut s, id) = open("hello-3p.pdf");
+    add(&mut s, id, 0, NewAnnot::Note { at: (300.0, 300.0), text: "a".into(), color: RED }).unwrap();
+    add(&mut s, id, 0, NewAnnot::FreeText { rect: rect(100.0, 600.0, 150.0, 40.0), text: "b".into(), color: RED }).unwrap();
+    let before = s.annotations(id).unwrap();
+    s.edit(id, EditOp::SetAnnotText { page: 0, index: 0, text: "Baru".into() }).unwrap();
+    s.edit(id, EditOp::SetAnnotText { page: 0, index: 1, text: "Baru juga".into() }).unwrap();
+    let after = s.annotations(id).unwrap();
+    assert_eq!(after.iter().map(|a| a.contents.as_str()).collect::<Vec<_>>(), ["Baru", "Baru juga"]);
+    let free = (&before[1], &after[1]);
+    assert_eq!((free.1.kind, &free.1.author, &free.1.date), (AnnotKind::FreeText, &free.0.author, &free.0.date));
+    assert!(near(free.1.rect, free.0.rect), "{:?}", free.1.rect);
+    assert!(has_ap(s.bytes(id).unwrap(), 0));
+
+    let hl = NewAnnot::Markup { style: MarkupStyle::Highlight, from: (72.0, 70.0), to: (200.0, 70.0), color: RED };
+    add(&mut s, id, 0, hl).unwrap();
+    let err = s.edit(id, EditOp::SetAnnotText { page: 0, index: 2, text: "x".into() }).unwrap_err();
+    assert!(matches!(err, CoreError::InvalidEdit(_)), "{err:?}");
+}
+
+#[test]
+fn delete_then_undo_restores() {
+    let (mut s, id) = open("hello-3p.pdf");
+    add(&mut s, id, 0, NewAnnot::Note { at: (300.0, 300.0), text: "hapus".into(), color: RED }).unwrap();
+    let before: Vec<AnnotInfo> = s.annotations(id).unwrap();
+    s.edit(id, EditOp::DeleteAnnot { page: 0, index: 0 }).unwrap();
+    assert!(s.annotations(id).unwrap().is_empty());
+    for (page, index) in [(0, 0), (9, 0)] {
+        let err = s.edit(id, EditOp::DeleteAnnot { page, index }).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidEdit(_)), "{err:?}");
+    }
+    s.undo(id).unwrap();
+    assert_eq!(s.annotations(id).unwrap(), before);
+}
+
+#[test]
+fn existing_annotations_are_listed_and_links_skipped() {
+    let (s, id) = open("annotated.pdf");
+    let list = s.annotations(id).unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    let a = &list[0];
+    assert_eq!((a.kind, a.index), (AnnotKind::Note, 0));
+    assert_eq!((a.contents.as_str(), a.author.as_str(), a.date.as_str()), ("Lama", "Andi", "D:20250101120000"));
+}
+
+#[test]
+fn rename_keeps_doc_and_changes_path() {
+    let (mut s, id) = open("hello-3p.pdf");
+    s.rename(id, "baru.pdf").unwrap();
+    let info = s.info(id).unwrap();
+    assert_eq!((info.path.to_str(), info.page_count), (Some("baru.pdf"), 3));
+}

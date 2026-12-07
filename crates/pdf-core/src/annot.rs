@@ -1,0 +1,320 @@
+//! Annotations: listing, and the edit ops behind `EditOp::{AddAnnot, SetAnnotText, DeleteAnnot}`.
+//! API coordinates are displayed-page (R0) pt, top-left origin, like `text_layer`.
+use crate::{
+    store::lock,
+    text::{pt_rect, pt_xy, rect_pt},
+    CoreError, DocId, DocStore, EditOp, RectPt,
+};
+use chrono::{DateTime, NaiveDate, Utc};
+use pdfium_render::prelude::*;
+
+pub type Rgb = [u8; 3];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkupStyle {
+    Highlight,
+    Underline,
+    StrikeOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnnotKind {
+    Note,
+    Highlight,
+    Underline,
+    StrikeOut,
+    Squiggly,
+    Ink,
+    Square,
+    FreeText,
+    Stamp,
+    Other,
+}
+
+pub enum NewAnnot {
+    Note { at: (f32, f32), text: String, color: Rgb },
+    Markup { style: MarkupStyle, from: (f32, f32), to: (f32, f32), color: Rgb },
+    Ink { points: Vec<(f32, f32)>, color: Rgb },
+    Square { rect: RectPt, color: Rgb },
+    FreeText { rect: RectPt, text: String, color: Rgb },
+    Stamp { at: (f32, f32), label: String, color: Rgb },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnnotInfo {
+    pub page: u16,
+    /// Index in the page's /Annots.
+    pub index: u32,
+    pub kind: AnnotKind,
+    pub rect: RectPt,
+    pub contents: String,
+    pub author: String,
+    /// Raw "D:…": creation date, else modification date, else empty.
+    pub date: String,
+    pub color: Option<Rgb>,
+}
+
+fn err(e: PdfiumError) -> CoreError {
+    CoreError::Corrupt(e.to_string())
+}
+
+fn invalid(m: &str) -> CoreError {
+    CoreError::InvalidEdit(m.into())
+}
+
+fn union(a: RectPt, b: RectPt) -> RectPt {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    RectPt { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+/// `r` cut to the displayed page.
+fn clamp(p: &PdfPage, r: RectPt) -> RectPt {
+    let (pw, ph) = (p.width().value, p.height().value);
+    let (x0, y0) = (r.x.clamp(0.0, pw), r.y.clamp(0.0, ph));
+    let (x1, y1) = ((r.x + r.w).clamp(0.0, pw), (r.y + r.h).clamp(0.0, ph));
+    RectPt { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/// Characters from the one nearest `from` to the one nearest `to` (text order, within 12 pt),
+/// one rect per line. Caller holds `lock()`.
+fn line_rects(p: &PdfPage, from: (f32, f32), to: (f32, f32)) -> Result<Vec<RectPt>, CoreError> {
+    let text = p.text().map_err(err)?;
+    let mut boxes = vec![];
+    for c in text.chars().iter() {
+        // Generated chars (line breaks) have no box or an empty one.
+        boxes.push(match c.loose_bounds() {
+            Ok(b) => Some(rect_pt(p, b)?).filter(|r| r.w > 0.0 && r.h > 0.0),
+            Err(_) => None,
+        });
+    }
+    let nearest = |(x, y): (f32, f32)| {
+        boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let b = b.as_ref()?;
+                let dx = (b.x - x).max(x - b.x - b.w).max(0.0);
+                let dy = (b.y - y).max(y - b.y - b.h).max(0.0);
+                Some((dx.hypot(dy), i))
+            })
+            .filter(|(d, _)| *d <= 12.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
+    };
+    let (Some(a), Some(b)) = (nearest(from), nearest(to)) else { return Ok(vec![]) };
+    let mut out: Vec<RectPt> = vec![];
+    for r in boxes[a.min(b)..=a.max(b)].iter().flatten() {
+        match out.last_mut() {
+            Some(l) if r.y < l.y + l.h && l.y < r.y + r.h => *l = union(*l, *r),
+            _ => out.push(*r),
+        }
+    }
+    Ok(out)
+}
+
+/// Sets bounds, author, both dates and color. Before any AP objects: PDFium refuses /C once an AP exists.
+fn meta(a: &mut impl PdfPageAnnotationCommon, bounds: PdfRect, author: &str, when: DateTime<Utc>, c: Rgb) -> Result<(), CoreError> {
+    a.set_bounds(bounds).map_err(err)?;
+    a.set_creator(author).map_err(err)?;
+    a.set_creation_date(when).map_err(err)?;
+    a.set_modification_date(when).map_err(err)?;
+    a.set_stroke_color(PdfColor::new(c[0], c[1], c[2], 255)).map_err(err)
+}
+
+/// "D:YYYYMMDDHHmmSS…" -> UTC.
+// shortcut: ignores the timezone suffix (ours are always UTC), so a foreign FreeText date may shift on SetAnnotText
+fn parse_date(s: &str) -> Option<DateTime<Utc>> {
+    let d = s.strip_prefix("D:").unwrap_or(s);
+    let n = |r: std::ops::Range<usize>, def: u32| d.get(r).map_or(Some(def), |v| v.parse().ok());
+    let date = NaiveDate::from_ymd_opt(n(0..4, 0)? as i32, n(4..6, 1)?, n(6..8, 1)?)?;
+    Some(date.and_hms_opt(n(8..10, 0)?, n(10..12, 0)?, n(12..14, 0)?)?.and_utc())
+}
+
+fn add(doc: &mut PdfDocument, page: u16, annot: NewAnnot, author: &str, when: DateTime<Utc>) -> Result<(), CoreError> {
+    let font = doc.fonts_mut().helvetica_bold();
+    let mut p = doc.pages().get(page).map_err(err)?;
+    let user = |r: RectPt| pt_rect(&p, clamp(&p, r));
+    match annot {
+        NewAnnot::Note { at, text, color } => {
+            let b = user(RectPt { x: at.0, y: at.1, w: 20.0, h: 20.0 })?;
+            meta(&mut p.annotations_mut().create_text_annotation(&text).map_err(err)?, b, author, when, color)?;
+        }
+        NewAnnot::Markup { style, from, to, color } => {
+            let rects = line_rects(&p, from, to)?;
+            let Some(&first) = rects.first() else { return Err(invalid("no text there")) };
+            let b = pt_rect(&p, rects.iter().fold(first, |a, r| union(a, *r)))?;
+            let mut quads = vec![];
+            for r in &rects {
+                let u = pt_rect(&p, *r)?;
+                let (l, t, rt, bt) = (u.left(), u.top(), u.right(), u.bottom());
+                // Zigzag (TL, TR, BL, BR): PdfQuadPoints::from_rect gives a degenerate AP.
+                quads.push(PdfQuadPoints::new(l, t, rt, t, l, bt, rt, bt));
+            }
+            macro_rules! mk {
+                ($create:ident) => {{
+                    let mut a = p.annotations_mut().$create().map_err(err)?;
+                    meta(&mut a, b, author, when, color)?;
+                    for q in quads {
+                        a.attachment_points_mut().create_attachment_point_at_end(q).map_err(err)?;
+                    }
+                }};
+            }
+            match style {
+                MarkupStyle::Highlight => mk!(create_highlight_annotation),
+                MarkupStyle::Underline => mk!(create_underline_annotation),
+                MarkupStyle::StrikeOut => mk!(create_strikeout_annotation),
+            }
+        }
+        NewAnnot::Ink { points, color } => {
+            if points.len() < 2 {
+                return Err(invalid("stroke too short"));
+            }
+            let bbox = points.iter().fold(RectPt { x: points[0].0, y: points[0].1, w: 0.0, h: 0.0 }, |a, &(x, y)| {
+                union(a, RectPt { x, y, w: 0.0, h: 0.0 })
+            });
+            let b = user(RectPt { x: bbox.x - 2.0, y: bbox.y - 2.0, w: bbox.w + 4.0, h: bbox.h + 4.0 })?;
+            let c = PdfColor::new(color[0], color[1], color[2], 255);
+            let (x, y) = pt_xy(&p, points[0].0, points[0].1)?;
+            let mut path = PdfPagePathObject::new(doc, x, y, Some(c), Some(PdfPoints::new(2.0)), None).map_err(err)?;
+            for &(x, y) in &points[1..] {
+                let (x, y) = pt_xy(&p, x, y)?;
+                path.line_to(x, y).map_err(err)?;
+            }
+            let mut a = p.annotations_mut().create_ink_annotation().map_err(err)?;
+            meta(&mut a, b, author, when, color)?;
+            a.objects_mut().add_path_object(path).map_err(err)?;
+        }
+        NewAnnot::Square { rect, color } | NewAnnot::FreeText { rect, color, .. } => {
+            let r = clamp(&p, rect);
+            if r.w < 4.0 || r.h < 4.0 {
+                return Err(invalid("too small"));
+            }
+            let b = pt_rect(&p, r)?;
+            match annot {
+                NewAnnot::FreeText { text, .. } => {
+                    meta(&mut p.annotations_mut().create_free_text_annotation(&text).map_err(err)?, b, author, when, color)?
+                }
+                _ => meta(&mut p.annotations_mut().create_square_annotation().map_err(err)?, b, author, when, color)?,
+            }
+        }
+        NewAnnot::Stamp { at, label, color } => {
+            let b = user(RectPt { x: at.0 - 75.0, y: at.1 - 20.0, w: 150.0, h: 40.0 })?;
+            let c = PdfColor::new(color[0], color[1], color[2], 255);
+            let mut a = p.annotations_mut().create_stamp_annotation().map_err(err)?;
+            meta(&mut a, b, author, when, color)?;
+            a.set_contents(&label).map_err(err)?;
+            // shortcut: drawn in user space, so on a /Rotate page the label turns with the page and may overflow
+            // a 150 pt box when long; measure/rotate the text if stamps on rotated pages matter
+            a.objects_mut().create_path_object_rect(b, Some(c), Some(PdfPoints::new(2.0)), None).map_err(err)?;
+            let y = b.bottom() + (b.height() - PdfPoints::new(13.0)) / 2.0;
+            a.objects_mut()
+                .create_text_object(b.left() + PdfPoints::new(8.0), y, &label, font, PdfPoints::new(18.0))
+                .map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs an annotation op on a scratch document (caller holds `lock()`), then writes the page's /AP.
+pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError> {
+    let no_such = || invalid("no such annotation");
+    let page = match op {
+        EditOp::AddAnnot { page, annot, author, when_ms } => {
+            if page >= count {
+                return Err(CoreError::PageOutOfRange { page, count });
+            }
+            let when = DateTime::from_timestamp_millis(when_ms).ok_or_else(|| invalid("bad time"))?;
+            add(doc, page, annot, &author, when)?;
+            page
+        }
+        EditOp::SetAnnotText { page, index, text } => {
+            let mut p = doc.pages().get(page).map_err(|_| no_such())?;
+            let mut a = p.annotations().get(index as usize).map_err(|_| no_such())?;
+            match a.annotation_type() {
+                PdfPageAnnotationType::Text => a.set_contents(&text).map_err(err)?,
+                PdfPageAnnotationType::FreeText => {
+                    // Recreated so PDFium regenerates the AP for the new text.
+                    // shortcut: /C is lost (PDFium cannot read it once an AP exists); PDFium's FreeText AP ignores it
+                    let bounds = a.bounds().map_err(err)?;
+                    let author = a.creator().unwrap_or_default();
+                    let created = a.creation_date().and_then(|d| parse_date(&d));
+                    let modified = a.modification_date().and_then(|d| parse_date(&d));
+                    p.annotations_mut().delete_annotation(a).map_err(err)?;
+                    let mut n = p.annotations_mut().create_free_text_annotation(&text).map_err(err)?;
+                    n.set_bounds(bounds).map_err(err)?;
+                    n.set_creator(&author).map_err(err)?;
+                    if let Some(d) = created {
+                        n.set_creation_date(d).map_err(err)?;
+                    }
+                    if let Some(d) = modified {
+                        n.set_modification_date(d).map_err(err)?;
+                    }
+                }
+                _ => return Err(invalid("not editable")),
+            }
+            page
+        }
+        EditOp::DeleteAnnot { page, index } => {
+            let mut p = doc.pages().get(page).map_err(|_| no_such())?;
+            let a = p.annotations().get(index as usize).map_err(|_| no_such())?;
+            p.annotations_mut().delete_annotation(a).map_err(err)?;
+            page
+        }
+        _ => unreachable!("not an annotation op"),
+    };
+    // Most subtypes only get a written /AP after an annotation render (Task 1 spike).
+    let cfg = PdfRenderConfig::new().set_target_size(100, 100).render_annotations(true);
+    doc.pages().get(page).map_err(err)?.render_with_config(&cfg).map_err(err)?;
+    Ok(())
+}
+
+impl DocStore {
+    /// Every page's annotations, by page then index; Link, Widget and Popup skipped.
+    pub fn annotations(&self, id: DocId) -> Result<Vec<AnnotInfo>, CoreError> {
+        use PdfPageAnnotationType as T;
+        let e = self.docs.get(&id).ok_or(CoreError::UnknownDoc(id.0))?;
+        let _g = lock();
+        let mut out = vec![];
+        for (pi, p) in e.doc.pages().iter().enumerate() {
+            for (i, a) in p.annotations().iter().enumerate() {
+                let kind = match a.annotation_type() {
+                    T::Link | T::Widget | T::XfaWidget | T::Popup => continue,
+                    T::Text => AnnotKind::Note,
+                    T::Highlight => AnnotKind::Highlight,
+                    T::Underline => AnnotKind::Underline,
+                    T::Strikeout => AnnotKind::StrikeOut,
+                    T::Squiggly => AnnotKind::Squiggly,
+                    T::Ink => AnnotKind::Ink,
+                    T::Square => AnnotKind::Square,
+                    T::FreeText => AnnotKind::FreeText,
+                    T::Stamp => AnnotKind::Stamp,
+                    _ => AnnotKind::Other,
+                };
+                out.push(AnnotInfo {
+                    page: pi as u16,
+                    index: i as u32,
+                    kind,
+                    rect: rect_pt(&p, a.bounds().map_err(err)?)?,
+                    contents: a.contents().unwrap_or_default(),
+                    author: a.creator().unwrap_or_default(),
+                    date: a.creation_date().or_else(|| a.modification_date()).unwrap_or_default(),
+                    // shortcut: PDFium refuses to read /C once an /AP exists (every saved annotation here), and
+                    // pdfium-render's fallback casts the annotation to a page object (UB), so never read it
+                    color: None,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// One rect per text line from the character nearest `from` to the one nearest `to` (empty: no text there).
+    pub fn markup_rects(&self, id: DocId, page: u16, from: (f32, f32), to: (f32, f32)) -> Result<Vec<RectPt>, CoreError> {
+        let e = self.docs.get(&id).ok_or(CoreError::UnknownDoc(id.0))?;
+        let count = e.info.page_count;
+        if page >= count {
+            return Err(CoreError::PageOutOfRange { page, count });
+        }
+        let _g = lock();
+        line_rects(&e.doc.pages().get(page).map_err(err)?, from, to)
+    }
+}

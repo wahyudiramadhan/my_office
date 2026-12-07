@@ -121,6 +121,24 @@ fn encrypt_to(mut doc: Document, path: &Path, user: &str, owner: &str) {
     doc.save(path).unwrap();
 }
 
+/// One page with a /Text note (Lama, Andi, /M only) and a /Link annotation.
+pub fn write_annotated_pdf(path: &Path) {
+    let mut d = text_doc(&[(595.0, 842.0, "Halo Dunia halaman 1")], None, false);
+    let rect = |x: i64, y: i64| Object::Array(vec![x.into(), y.into(), (x + 20).into(), (y + 20).into()]);
+    let note = d.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => rect(100, 700),
+        "Contents" => Object::string_literal("Lama"), "T" => Object::string_literal("Andi"),
+        "M" => Object::string_literal("D:20250101120000"),
+    });
+    let link = d.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link", "Rect" => rect(200, 700),
+        "A" => dictionary! { "S" => "URI", "URI" => Object::string_literal("https://example.com") },
+    });
+    let page = d.get_pages()[&1];
+    d.get_object_mut(page).unwrap().as_dict_mut().unwrap().set("Annots", vec![note.into(), link.into()]);
+    d.save(path).unwrap();
+}
+
 /// Writes every fixture into `dir` (encryption done by lopdf, no qpdf needed).
 pub fn regenerate_fixtures(dir: &Path) {
     let title = Some("Contoh Tiga Halaman");
@@ -170,4 +188,5 @@ pub fn regenerate_fixtures(dir: &Path) {
     let bytes = std::fs::read(dir.join("hello-3p.pdf")).unwrap();
     std::fs::write(dir.join("corrupt.pdf"), &bytes[..200]).unwrap();
     std::fs::write(dir.join("not-pdf.txt"), "bukan pdf").unwrap();
+    write_annotated_pdf(&dir.join("annotated.pdf"));
 }

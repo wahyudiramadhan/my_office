@@ -2,7 +2,7 @@
 use crate::{
     engine::pdfium,
     store::{lock, pdf_err, read_doc},
-    CoreError, DocId, DocInfo, DocStore,
+    CoreError, DocId, DocInfo, DocStore, NewAnnot,
 };
 use pdfium_render::prelude::*;
 
@@ -15,6 +15,11 @@ pub enum EditOp {
     DeletePages { pages: Vec<u16> },
     /// Inserts every page of `bytes` before page `at` (`at == page_count` appends).
     InsertFromBytes { at: u16, bytes: Vec<u8>, password: Option<String> },
+    /// `when_ms`: Unix time in ms (pdf-core reads no clock: there is none on wasm32).
+    AddAnnot { page: u16, annot: NewAnnot, author: String, when_ms: i64 },
+    /// Note and FreeText only.
+    SetAnnotText { page: u16, index: u32, text: String },
+    DeleteAnnot { page: u16, index: u32 },
 }
 
 type Snapshot = (u64, Vec<u8>);
@@ -113,6 +118,7 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16) -> Result<(), CoreError>
             }
             doc.pages_mut().copy_page_range_from_document(&src, 0..=n - 1, at).map_err(corrupt)?;
         }
+        op => crate::annot::apply(doc, op, count)?,
     }
     Ok(())
 }

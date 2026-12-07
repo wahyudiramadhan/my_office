@@ -37,9 +37,26 @@ pub struct SearchResult {
 // Device space of PDFium's own page transform (handles /Rotate and box origin); 1/K pt precision.
 const K: f32 = 16.0;
 
+fn device(p: &PdfPage) -> PdfRenderConfig {
+    PdfRenderConfig::new().set_target_size((p.width().value * K) as i32, (p.height().value * K) as i32)
+}
+
+/// Displayed page (R0) point, pt, top-left origin -> PDF user space.
+pub(crate) fn pt_xy(p: &PdfPage, x: f32, y: f32) -> Result<(PdfPoints, PdfPoints), CoreError> {
+    p.pixels_to_points((x * K).round() as i32, (y * K).round() as i32, &device(p)).map_err(|e| CoreError::Corrupt(e.to_string()))
+}
+
+/// Inverse of `rect_pt`.
+pub(crate) fn pt_rect(p: &PdfPage, r: RectPt) -> Result<PdfRect, CoreError> {
+    let (x0, y0) = pt_xy(p, r.x, r.y)?;
+    let (x1, y1) = pt_xy(p, r.x + r.w, r.y + r.h)?;
+    let (x0, y0, x1, y1) = (x0.value, y0.value, x1.value, y1.value);
+    Ok(PdfRect::new_from_values(y0.min(y1), x0.min(x1), y0.max(y1), x0.max(x1)))
+}
+
 /// PDF user-space rect -> displayed page (R0), pt, top-left origin.
-fn rect_pt(p: &PdfPage, r: PdfRect) -> Result<RectPt, CoreError> {
-    let cfg = PdfRenderConfig::new().set_target_size((p.width().value * K) as i32, (p.height().value * K) as i32);
+pub(crate) fn rect_pt(p: &PdfPage, r: PdfRect) -> Result<RectPt, CoreError> {
+    let cfg = device(p);
     let pt = |x, y| {
         p.points_to_pixels(x, y, &cfg).map_err(|e| CoreError::Corrupt(e.to_string())).map(|(x, y)| (x as f32 / K, y as f32 / K))
     };

@@ -1,3 +1,4 @@
+mod annot;
 mod edit;
 mod engine;
 mod error;
@@ -5,6 +6,7 @@ mod render;
 mod store;
 mod text;
 
+pub use annot::{AnnotInfo, AnnotKind, MarkupStyle, NewAnnot, Rgb};
 pub use edit::EditOp;
 pub use engine::{init, platform_dir};
 pub use error::CoreError;
