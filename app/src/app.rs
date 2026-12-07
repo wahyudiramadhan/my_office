@@ -796,7 +796,6 @@ pub fn pick_file_web() -> bool {
     input.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()).map(|e| e.click()).is_some()
 }
 
-/// Wires callbacks and the worker; opens `file` (from the command line) if given.
 /// Runs a command-registry id through the same handlers the toolbar and shortcuts use.
 fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
     use crate::commands::{action, find, Action::*};
@@ -806,9 +805,10 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
     };
     let fit = |f| act(ui, st, |_| Some(TabAction::SetFit(f)), true);
     let view = |m: &str| ui.invoke_mode_set(m.into());
-    let page = |f: &dyn Fn(i64) -> i64| {
+    let page = |f: &dyn Fn(i64, i64, ViewMode) -> i64| {
         if let Some((p, n)) = current_page(st) {
-            goto_page(ui, st, f(p).clamp(0, n - 1));
+            let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
+            goto_page(ui, st, f(p, n, mode));
         }
     };
     match a {
@@ -824,10 +824,10 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         ViewSingle => view("single"),
         ViewContinuous => view("continuous"),
         ViewTwoPage => view("two-page"),
-        PageFirst => page(&|_| 0),
-        PagePrev => page(&|p| p - 1),
-        PageNext => page(&|p| p + 1),
-        PageLast => page(&|_| i64::MAX),
+        PageFirst => page(&|_, _, _| 0),
+        PagePrev => page(&|p, _, m| step_page(p as u16, m, -1)),
+        PageNext => page(&|p, _, m| step_page(p as u16, m, 1)),
+        PageLast => page(&|_, n, _| n - 1),
         SearchText => ui.invoke_open_search(),
         ThemeLight => ui.set_theme("light".into()),
         ThemeDark => ui.set_theme("dark".into()),
@@ -837,6 +837,7 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
     }
 }
 
+/// Wires callbacks and the worker; opens `file` (from the command line) if given.
 pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     let weak = ui.as_weak();
     let worker = Worker::spawn(pdfium_dir(), move |r| {
@@ -942,32 +943,32 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_run_command, |ui, st, id| run_command(&ui, st, &id));
     on!(on_shortcut, |ui, st, key, ctrl, shift| {
-        if resolve(&key, ctrl, shift) == Some(Shortcut::Open) {
+        let sc = resolve(&key, ctrl, shift);
+        if sc == Some(Shortcut::Open) {
             if !ui.get_engine_ready() {
                 return false;
             }
-            ui.invoke_open_clicked();
+            run_command(&ui, st, "file.open");
             return true;
         }
-        if ui.get_show_home() {
+        if ui.get_show_home() || current_page(st).is_none() {
             return false;
         }
-        let Some((p, n)) = current_page(st) else { return false };
-        let mode = st.borrow().tabs.active_tab().map_or(ViewMode::Continuous, |t| t.mode);
-        match resolve(&key, ctrl, shift) {
-            Some(Shortcut::ZoomIn) => ui.invoke_zoom_in(),
-            Some(Shortcut::ZoomOut) => ui.invoke_zoom_out(),
-            Some(Shortcut::ZoomReset) => act(&ui, st, |_| Some(TabAction::SetZoom(1.0)), true),
-            Some(Shortcut::Rotate) => ui.invoke_rotate(),
-            Some(Shortcut::PageNext) => goto_page(&ui, st, step_page(p as u16, mode, 1)),
-            Some(Shortcut::PagePrev) => goto_page(&ui, st, step_page(p as u16, mode, -1)),
-            Some(Shortcut::PageFirst) => goto_page(&ui, st, 0),
-            Some(Shortcut::PageLast) => goto_page(&ui, st, n - 1),
-            Some(Shortcut::Find) => ui.invoke_open_search(),
+        let id = match sc {
+            Some(Shortcut::ZoomIn) => "view.zoom-in",
+            Some(Shortcut::ZoomOut) => "view.zoom-out",
+            Some(Shortcut::ZoomReset) => "view.zoom-reset",
+            Some(Shortcut::Rotate) => "view.rotate",
+            Some(Shortcut::PageNext) => "page.next",
+            Some(Shortcut::PagePrev) => "page.prev",
+            Some(Shortcut::PageFirst) => "page.first",
+            Some(Shortcut::PageLast) => "page.last",
+            Some(Shortcut::Find) => "search.text",
             Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
-            // Open/CloseTab/NextTab arrive with Task 11.
+            // CloseTab/NextTab arrive with Task 11.
             _ => return false,
-        }
+        };
+        run_command(&ui, st, id);
         true
     });
 
