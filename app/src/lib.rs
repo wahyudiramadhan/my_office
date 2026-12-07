@@ -2,6 +2,7 @@ pub mod app;
 pub mod commands;
 pub mod geometry;
 pub mod home;
+pub mod icons;
 pub mod layout;
 pub mod open_flow;
 pub mod page_cache;

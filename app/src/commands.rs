@@ -127,7 +127,7 @@ static ALL: &[Command] = &[
     t("tool.certificate", "Use a certificate", "E-Sign", "badge-check", 14, "#22a35a", &[ESign]),
     c("page.rotate-cw", "Rotate pages clockwise", "Pages", "rotate-cw", None),
     c("page.rotate-ccw", "Rotate pages counterclockwise", "Pages", "rotate-ccw", None),
-    c("page.delete", "Delete pages", "Pages", "trash-2", None),
+    c("page.delete", "Delete pages", "Pages", "trash", None),
     c("page.insert", "Insert pages from file…", "Pages", "file-input", None),
     c("page.extract", "Extract pages…", "Pages", "file-output", None),
     c("page.split", "Split document…", "Pages", "scissors", None),
@@ -137,7 +137,7 @@ static ALL: &[Command] = &[
     c("annot.highlight", "Highlight", "Comments", "highlighter", None),
     c("annot.pen", "Pen", "Comments", "pen", None),
     c("annot.draw", "Draw", "Comments", "pencil", None),
-    c("app.help", "Help", "Help", "circle-help", None),
+    c("app.help", "Help", "Help", "circle-question-mark", None),
 ];
 
 pub fn all() -> &'static [Command] {
