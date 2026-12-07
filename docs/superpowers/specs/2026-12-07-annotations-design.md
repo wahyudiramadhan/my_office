@@ -58,3 +58,17 @@ Memindah atau mengubah ukuran anotasi, balasan/utas komentar, penghapus sebagian
 - Cara memicu unduhan dan memperbarui IndexedDB dari Rust di web (pola `wasm_bindgen` extern seperti `myOfficeRecent`).
 - Ukuran ikon catatan, ketebalan pen (default 2 pt), font kotak teks (Helvetica 12 pt).
 - Test: tiap jenis anotasi dibuat → dibuka ulang → terbaca kembali (jenis, halaman, kotak, isi) dan **ter-render** (piksel di kotaknya tidak putih) di render PDFium; undo menghapusnya. UI dicek manual di web.
+
+## Temuan uji coba (Task 1)
+
+Diukur di `crates/pdf-core/tests/annot_spike.rs` (hello-3p.pdf halaman 0, pdfium-render 0.8.37). Jenis × AP `/N` setelah `save_to_bytes`:
+
+| Jenis | AP tanpa render | AP dengan render | Terender saat dibuka ulang |
+|---|---|---|---|
+| Ink, Stamp | ada | ada | ya |
+| Text, Highlight, Underline, StrikeOut, Square, FreeText | **tidak ada** | ada | ya |
+
+- Strategi per jenis: Ink dan Stamp (AP dari objek) tidak perlu apa-apa; semua jenis lain cukup `ensure_ap` = render halaman scratch (`render_annotations(true)`, mis. 100×100) sekali sebelum `save_to_bytes`. PDFium lalu menulis `/AP` (bertanda `PDFIUM_HasGeneratedAP`).
+- FreeText ikut tertangani oleh `ensure_ap` (AP berisi bingkai + teks Helvetica 12), jadi **fallback Stamp tidak diperlukan**; Task 2 memakai `create_free_text_annotation` langsung.
+- Urutan titik attachment Highlight/Underline/StrikeOut harus zigzag (kiri-atas, kanan-atas, kiri-bawah, kanan-bawah) lewat `PdfQuadPoints::new`; `PdfQuadPoints::from_rect` (berlawanan arah jarum jam) menghasilkan AP yang degenerat (hampir tidak terlihat).
+- Membuka ulang dan merender (FPDF_ANNOT) selalu menggambar anotasi, bahkan tanpa AP, karena PDFium membuatnya saat render; masalahnya hanya viewer lain (Acrobat, browser) yang butuh `/AP` tertulis di file.
