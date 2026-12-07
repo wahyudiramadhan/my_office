@@ -44,3 +44,9 @@ pub fn pdfium_ready() {
 pub fn open_pdf(name: String, bytes: Vec<u8>) {
     my_office::app::open_bytes(name, bytes);
 }
+
+/// Called by index.html's `myOfficeRecent.publish()` with the recent list as JSON.
+#[wasm_bindgen]
+pub fn set_recent_web(json: String) {
+    ui(|w| my_office::app::set_recent_web(w, json));
+}

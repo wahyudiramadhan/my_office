@@ -91,6 +91,21 @@ pub fn rows(entries: &[Entry], query: &str, now_ms: i64, tz_offset_s: i32) -> Ve
     out
 }
 
+/// The web recent list as `publish()` in index.html sends it; broken JSON gives an empty list.
+pub fn parse_web_recent(json: &str) -> Vec<Entry> {
+    #[derive(serde::Deserialize)]
+    struct Rec {
+        key: String,
+        name: String,
+        size: u64,
+        opened_at_ms: i64,
+    }
+    let recs: Vec<Rec> = serde_json::from_str(json).unwrap_or_default();
+    recs.into_iter()
+        .map(|r| Entry { key: r.key, name: r.name, location: "Browser".into(), opened_at_ms: r.opened_at_ms, size: Some(r.size) })
+        .collect()
+}
+
 pub fn local_offset_s() -> i32 {
     use chrono::Offset;
     chrono::Local::now().offset().fix().local_minus_utc()
@@ -141,6 +156,14 @@ mod tests {
         assert_eq!(r[0].name.as_str(), "Today");
         assert_eq!(r[1].name.as_str(), "b.pdf"); // newest first
         assert_eq!(r[3].name.as_str(), "Within 30 days");
+    }
+    #[test] fn parse_web_recent_valid_and_broken() {
+        let e = parse_web_recent(r#"[{"key":"ab","name":"a.pdf","size":10,"opened_at_ms":5},{"key":"cd","name":"b.pdf","size":20,"opened_at_ms":6}]"#);
+        assert_eq!(e.len(), 2);
+        assert!(e.iter().all(|x| x.location == "Browser"));
+        assert_eq!((e[0].key.as_str(), e[0].name.as_str(), e[0].size, e[0].opened_at_ms), ("ab", "a.pdf", Some(10), 5));
+        assert_eq!(e[1].size, Some(20));
+        assert!(parse_web_recent("rusak").is_empty());
     }
     #[test] fn rows_empty_states() {
         assert_eq!(rows(&[], "", NOW, TZ)[0].name.as_str(), "No recent files");

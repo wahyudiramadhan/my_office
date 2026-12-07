@@ -14,6 +14,68 @@
   <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
   <script>const t0 = performance.now();</script>
   <script src="pdfium.js" defer></script>
+  <script>
+    // Recent files in IndexedDB (db "my-office", store "recent"). Failures only warn: opening still works.
+    window.myOfficeRecent = (() => {
+      const KEEP = 10;
+      let dbp;
+      const db = () => dbp ??= new Promise((ok, err) => {
+        const r = indexedDB.open("my-office", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("recent", { keyPath: "key" }).createIndex("opened_at_ms", "opened_at_ms");
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => err(r.error);
+      });
+      const done = (req) => new Promise((ok, err) => { req.onsuccess = () => ok(req.result); req.onerror = () => err(req.error); });
+      const tx = async (mode) => {
+        const t = (await db()).transaction("recent", mode);
+        t.done = new Promise((ok, err) => { t.oncomplete = ok; t.onerror = t.onabort = () => err(t.error); });
+        t.done.catch(() => {}); // reported by the awaiting caller, if any
+        return t.objectStore("recent");
+      };
+      const warn = (what, e) => console.warn(`recent files: ${what} failed`, e);
+      const publish = async () => {
+        const list = [];
+        try {
+          // a cursor holds one record (with its bytes) at a time; getAll would load every PDF
+          const s = await tx("readonly");
+          await new Promise((ok, err) => {
+            const c = s.openCursor();
+            c.onerror = () => err(c.error);
+            c.onsuccess = () => {
+              if (!c.result) return ok();
+              const { key, name, size, opened_at_ms } = c.result.value;
+              list.push({ key, name, size, opened_at_ms });
+              c.result.continue();
+            };
+          });
+        } catch (e) { warn("read", e); }
+        window.wasmBindings.set_recent_web(JSON.stringify(list));
+      };
+      const put = async (name, view) => {
+        const bytes = view.slice(); // the view points into wasm memory; copy before any await
+        try {
+          if (!crypto.subtle) throw new Error("crypto.subtle needs a secure context");
+          const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          const key = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+          const s = await tx("readwrite");
+          s.put({ key, name, size: bytes.length, opened_at_ms: Date.now(), bytes });
+          const oldestFirst = await done(s.index("opened_at_ms").getAllKeys());
+          oldestFirst.slice(0, -KEEP).forEach((k) => s.delete(k));
+          await s.transaction.done;
+        } catch (e) { warn("save", e); }
+        await publish();
+      };
+      const open = async (key) => {
+        try {
+          const r = await done((await tx("readonly")).get(key));
+          if (r) return window.wasmBindings.open_pdf(r.name, r.bytes);
+          console.warn("recent files: entry gone", key);
+        } catch (e) { warn("open", e); }
+        await publish();
+      };
+      return { put, open, publish };
+    })();
+  </script>
   <script type="module">
     // PDFium loads after the UI is up (it is the large download).
     addEventListener("TrunkApplicationStarted", async () => {
@@ -25,6 +87,7 @@
       const pdfium = await PDFiumModule();
       if (!app.initialize_pdfium_render(pdfium, app, false)) throw new Error("PDFium binding failed");
       app.pdfium_ready();
+      myOfficeRecent.publish();
       console.log(`pdfium ready in ${Math.round(performance.now() - t0)} ms`);
       // Ctrl/Cmd+O in the app clicks this input.
       document.getElementById("file").addEventListener("change", async (e) => {

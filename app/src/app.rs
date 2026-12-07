@@ -83,6 +83,12 @@ pub struct AppState {
     hl_sig: Option<HlSig>,
     /// New was clicked and its blank PDF is still on the way.
     pending_blank: bool,
+    /// Web: the recent list as IndexedDB last published it.
+    #[cfg(target_arch = "wasm32")]
+    web_recent: Vec<home::Entry>,
+    /// Web: (name, bytes) of the last open sent, stored in IndexedDB once it opens.
+    #[cfg(target_arch = "wasm32")]
+    pending_bytes: Option<(String, Vec<u8>)>,
 }
 
 impl AppState {
@@ -123,6 +129,10 @@ impl AppState {
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
+            #[cfg(target_arch = "wasm32")]
+            web_recent: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            pending_bytes: None,
         }
     }
 }
@@ -346,17 +356,18 @@ fn close_other_docs(st: &mut AppState, keep: DocId) {
     }
 }
 
-/// Recent files from the platform's store.
+/// Recent files from the desktop store.
+#[cfg(not(target_arch = "wasm32"))]
 fn recent_entries() -> Vec<home::Entry> {
-    #[cfg(not(target_arch = "wasm32"))]
-    return crate::recent::recent_file().map(|f| crate::recent::to_entries(&crate::recent::load_recent(&f))).unwrap_or_default();
-    // shortcut: web has no recent list until Task 5 adds IndexedDB
-    #[cfg(target_arch = "wasm32")]
-    Vec::new()
+    crate::recent::recent_file().map(|f| crate::recent::to_entries(&crate::recent::load_recent(&f))).unwrap_or_default()
 }
 
-fn refresh_recent(ui: &MainWindow, _st: &AppState) {
-    let rows = home::rows(&recent_entries(), &ui.get_recent_query(), home::now_ms(), home::local_offset_s());
+fn refresh_recent(ui: &MainWindow, st: &AppState) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let (entries, _) = (&recent_entries(), st);
+    #[cfg(target_arch = "wasm32")]
+    let entries = &st.web_recent;
+    let rows = home::rows(entries, &ui.get_recent_query(), home::now_ms(), home::local_offset_s());
     ui.set_recent(ModelRc::new(VecModel::from(rows)));
 }
 
@@ -488,8 +499,12 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
     {
         let mut s = st.borrow_mut();
         match r {
-            Response::Opened(Ok(info), _) => {
+            Response::Opened(Ok(info), _path) => {
                 close_other_docs(&mut s, info.id);
+                #[cfg(target_arch = "wasm32")]
+                if let Some((name, bytes)) = s.pending_bytes.take_if(|(n, _)| _path == std::path::Path::new(n)) {
+                    recent_put(&name, &bytes);
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(f) = crate::recent::recent_file() {
                     if let Err(e) = crate::recent::push_recent(&f, &info.path, home::now_ms()) {
@@ -515,6 +530,8 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
             // shortcut: errors go to stderr until Task 11 adds dialogs/toasts via open_flow
             Response::Opened(Err(e), path) => {
                 eprintln!("cannot open {}: {e}", path.display());
+                #[cfg(target_arch = "wasm32")]
+                s.pending_bytes.take_if(|(n, _)| path == std::path::Path::new(n));
                 refresh_recent(ui, &s); // a file that is gone drops out of the list
                 return;
             }
@@ -572,7 +589,10 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     #[cfg(not(target_arch = "wasm32"))]
                     Ok(bytes) => save_blank(st, bytes),
                     #[cfg(target_arch = "wasm32")]
-                    Ok(_) => {} // Task 5
+                    Ok(bytes) => {
+                        let name = home::untitled_name(&s.web_recent.iter().map(|e| e.name.as_str()).collect::<Vec<_>>());
+                        send_bytes(&mut s, name, bytes);
+                    }
                     Err(e) => eprintln!("cannot create a blank PDF: {e}"),
                 }
                 return;
@@ -730,10 +750,35 @@ pub fn pdfium_dir() -> PathBuf {
 /// Web: opens a file the browser handed over (no filesystem). No-op before `setup`.
 pub fn open_bytes(name: String, bytes: Vec<u8>) {
     let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
-    let s = st.borrow();
-    if let Some(w) = &s.worker {
-        w.send(Request::OpenBytes { name, bytes, password: None });
+    send_bytes(&mut st.borrow_mut(), name, bytes);
+}
+
+fn send_bytes(s: &mut AppState, name: String, bytes: Vec<u8>) {
+    let Some(w) = &s.worker else { return };
+    // shortcut: one pending open; a second open before the first answers is not stored, fine for one-at-a-time use
+    #[cfg(target_arch = "wasm32")]
+    {
+        s.pending_bytes = Some((name.clone(), bytes.clone()));
     }
+    w.send(Request::OpenBytes { name, bytes, password: None });
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_namespace = myOfficeRecent)]
+extern "C" {
+    #[wasm_bindgen(js_name = put)]
+    fn recent_put(name: &str, bytes: &[u8]);
+    #[wasm_bindgen(js_name = open)]
+    fn recent_open(key: &str);
+}
+
+/// Web: the recent list from IndexedDB (JSON from `myOfficeRecent.publish` in index.html). No-op before `setup`.
+#[cfg(target_arch = "wasm32")]
+pub fn set_recent_web(ui: &MainWindow, json: String) {
+    let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
+    let mut s = st.borrow_mut();
+    s.web_recent = home::parse_web_recent(&json);
+    refresh_recent(ui, &s);
 }
 
 /// Clicks the page's hidden `<input id="file">`; index.html passes the chosen file to `open_bytes`.
@@ -898,6 +943,20 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             send(st, Request::NewBlank);
         });
         on!(on_open_recent, |_ui, st, key| send(st, Request::Open { path: key.as_str().into(), password: None }));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        on!(on_open_clicked, |_ui, _st| {
+            pick_file_web();
+        });
+        on!(on_new_pdf, |_ui, st| {
+            let mut s = st.borrow_mut();
+            s.pending_blank = true;
+            if let Some(w) = &s.worker {
+                w.send(Request::NewBlank);
+            }
+        });
+        on!(on_open_recent, |_ui, _st, key| recent_open(&key));
     }
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
 
