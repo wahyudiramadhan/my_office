@@ -435,6 +435,8 @@ Fixture (di-commit, dibuat oleh `regenerate_fixtures` + `qpdf`):
 
 ### Task 11: Home screen, buka file, drag-and-drop, multi-tab, password, error, i18n
 
+> **Dipecah.** **11a (Home dashboard) selesai**: lihat `docs/superpowers/plans/2026-12-07-home-dashboard.md` (spec: `docs/superpowers/specs/2026-12-07-home-dashboard-design.md`). **11b** (di bawah) mengerjakan sisanya: multi-tab (menggantikan aturan "satu dokumen saja" dari 11a), dialog password, drag-and-drop, i18n (termasuk menerjemahkan string `@tr` baru di Home), dan toast untuk error. Step Home yang lama sudah dihapus dari 11b.
+
 **Files:**
 - Create: `app/ui/dialogs.slint`, `app/lang/id/LC_MESSAGES/my-office.po`
 - Modify: `app/ui/main.slint`, `app/src/lib.rs`, `app/Cargo.toml` (`rfd`, `sys-locale`, `dirs`)
@@ -443,13 +445,12 @@ Fixture (di-commit, dibuat oleh `regenerate_fixtures` + `qpdf`):
 - Consumes: semua sebelumnya.
 - Produces: `MainWindow` dengan `in property <[RecentRow]> recent; in property <[TabRow]> tabs; in property <int> active-tab;` callback `open-clicked()`, `open-recent(int)`, `activate-tab(int)`, `close-tab(int)`, `password-submitted(string)`, `password-cancelled()`; `PasswordDialog` (`in property <string> file-name; in property <bool> wrong;`); `Toast` (`in property <string> message;` hilang setelah 4 dtk).
 
-- [ ] **Step 1:** Home (tidak ada tab): tombol "Buka PDF" (`rfd::FileDialog` filter `pdf`, multi-select, dijalankan di luar thread UI lalu hasil lewat `invoke_from_event_loop`), daftar file terakhir (nama, folder, waktu relatif), aksi cepat Gabung/Kompres/Tanda tangan/Konversi nonaktif berlabel "Segera".
-- [ ] **Step 2:** Drag-and-drop: `slint::winit_030::WinitWindowAccessor::on_winit_window_event` menangkap `WindowEvent::DroppedFile(path)`; non-`.pdf` → toast; beberapa file → tab masing-masing. Argumen CLI dan file yang dibuka OS lewat "Open with" juga lewat jalur yang sama.
-- [ ] **Step 3:** TabBar: nama file, tombol tutup (`accessible-label`), Ctrl/Cmd+W, Ctrl+Tab; tutup tab → `Request::Close` + `PageCache::drop_doc`.
-- [ ] **Step 4:** Password: `open_flow::next_step` mengatur dialog; `LineEdit { input-type: password; }` fokus otomatis; Esc = batal; password tidak disimpan. Error lain → toast per varian `CoreError`.
-- [ ] **Step 5:** i18n: semua teks UI `@tr("...")` dalam Bahasa Inggris; isi `my-office.po` (bahasa Indonesia) untuk semuanya; saat start `slint::select_bundled_translation("id")` bila `sys_locale::get_locale()` diawali `id`. Dialog "Tentang" berisi versi + `AboutSlint`.
-- [ ] **Step 6:** `cargo test -p my-office` → PASS. Manual: buka lewat dialog; drop 3 file sekaligus termasuk `not-pdf.txt`; `encrypted.pdf` (salah lalu benar); `owner-only.pdf` (tanpa prompt); `corrupt.pdf` (toast); file `Laporan Keuangan 2026 — final é.pdf`; buka file sama 2× → 1 tab; seluruh app bisa dipakai hanya dengan keyboard; locale `id` dan `en` keduanya lengkap.
-- [ ] **Step 7:** Commit `feat(app): home, open flows, tabs, password, i18n`.
+- [ ] **Step 1:** Drag-and-drop: `slint::winit_030::WinitWindowAccessor::on_winit_window_event` menangkap `WindowEvent::DroppedFile(path)`; non-`.pdf` → toast; beberapa file → tab masing-masing. Argumen CLI dan file yang dibuka OS lewat "Open with" juga lewat jalur yang sama.
+- [ ] **Step 2:** TabBar: nama file, tombol tutup (`accessible-label`), Ctrl/Cmd+W, Ctrl+Tab; tutup tab → `Request::Close` + `PageCache::drop_doc`.
+- [ ] **Step 3:** Password: `open_flow::next_step` mengatur dialog; `LineEdit { input-type: password; }` fokus otomatis; Esc = batal; password tidak disimpan. Error lain → toast per varian `CoreError`.
+- [ ] **Step 4:** i18n: semua teks UI `@tr("...")` dalam Bahasa Inggris; isi `my-office.po` (bahasa Indonesia) untuk semuanya; saat start `slint::select_bundled_translation("id")` bila `sys_locale::get_locale()` diawali `id`. Dialog "Tentang" berisi versi + `AboutSlint`.
+- [ ] **Step 5:** `cargo test -p my-office` → PASS. Manual: buka lewat dialog; drop 3 file sekaligus termasuk `not-pdf.txt`; `encrypted.pdf` (salah lalu benar); `owner-only.pdf` (tanpa prompt); `corrupt.pdf` (toast); file `Laporan Keuangan 2026 — final é.pdf`; buka file sama 2× → 1 tab; seluruh app bisa dipakai hanya dengan keyboard; locale `id` dan `en` keduanya lengkap.
+- [ ] **Step 6:** Commit `feat(app): open flows, tabs, password, i18n`.
 
 ---
 
