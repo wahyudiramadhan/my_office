@@ -17,7 +17,7 @@ export struct HighlightRect {
     y: length,
     w: length,
     h: length,
-    kind: int, // 0 hit, 1 active hit, 2 selection
+    kind: int, // 0 hit, 1 active hit, 2 selection, 3 selected annotation (outline only)
 }
 
 export component DocumentView inherits Rectangle {
@@ -103,7 +103,9 @@ export component DocumentView inherits Rectangle {
             y: h.y;
             width: h.w;
             height: h.h;
-            background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : #3584e459;
+            background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : h.kind == 2 ? #3584e459 : transparent;
+            border-width: h.kind == 3 ? 2px : 0px;
+            border-color: Palette.accent-background;
         }
 
         if root.preview-path != "": Path {

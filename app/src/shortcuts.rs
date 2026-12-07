@@ -18,6 +18,8 @@ pub enum Shortcut {
     SaveAs,
     Undo,
     Redo,
+    /// Delete or Backspace: deletes the selected annotation.
+    Delete,
 }
 
 /// `key` is Slint's `KeyEvent.text`; the .slint side maps Key.PageUp etc. to
@@ -30,6 +32,7 @@ pub fn resolve(key: &str, ctrl_or_meta: bool, shift: bool) -> Option<Shortcut> {
             "PageUp" => Some(PagePrev),
             "Home" => Some(PageFirst),
             "End" => Some(PageLast),
+            "\u{7f}" | "\u{8}" => Some(Delete),
             _ => None,
         };
     }
@@ -78,5 +81,12 @@ mod tests {
         assert_eq!(resolve("s", true, true), Some(Shortcut::SaveAs));
         assert_eq!(resolve("y", true, false), if cfg!(target_os = "macos") { None } else { Some(Shortcut::Redo) });
         assert_eq!(resolve("z", false, false), None);
+    }
+
+    #[test]
+    fn delete_and_backspace() {
+        assert_eq!(resolve("\u{7f}", false, false), Some(Shortcut::Delete));
+        assert_eq!(resolve("\u{8}", false, false), Some(Shortcut::Delete));
+        assert_eq!(resolve("\u{8}", true, false), None);
     }
 }

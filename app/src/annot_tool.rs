@@ -1,5 +1,5 @@
 //! Annotation tools: colours, stamps and the geometry behind Comment, Highlight, Pen, Draw and Stamp.
-use pdf_core::{AnnotInfo, DocId, RectPt, Rgb};
+use pdf_core::{AnnotInfo, AnnotKind, DocId, RectPt, Rgb};
 
 /// Yellow, green, blue, pink, red — the same order as the swatches in annotpop.slint.
 pub const COLORS: [Rgb; 5] = [[0xFF, 0xD6, 0x0A], [0x34, 0xC7, 0x59], [0x2F, 0x80, 0xED], [0xFF, 0x6F, 0xB5], [0xE5, 0x48, 0x4D]];
@@ -25,6 +25,55 @@ pub struct Stroke {
 pub enum Pending {
     Note((f32, f32)),
     FreeText(RectPt),
+    /// New text for the annotation at this /Annots index.
+    Edit(u32),
+}
+
+/// A row of the Comments panel: a "Page N" header, or one annotation.
+pub struct Row {
+    pub header: bool,
+    pub page: u16,
+    pub index: u32,
+    pub kind: AnnotKind,
+    pub text: String,
+    pub author: String,
+    pub when: String,
+    pub selected: bool,
+    pub editable: bool,
+}
+
+/// Comments panel rows: the annotations by page, each page led by a header; `selected` is (page, index).
+pub fn rows(annots: &[AnnotInfo], selected: Option<(u16, u32)>) -> Vec<Row> {
+    let mut sorted: Vec<&AnnotInfo> = annots.iter().collect();
+    sorted.sort_by_key(|a| a.page); // stable: /Annots order within a page
+    let mut out = Vec::new();
+    for a in sorted {
+        if out.last().is_none_or(|r: &Row| r.page != a.page) {
+            out.push(Row {
+                header: true,
+                page: a.page,
+                index: 0,
+                kind: AnnotKind::Other,
+                text: String::new(),
+                author: String::new(),
+                when: String::new(),
+                selected: false,
+                editable: false,
+            });
+        }
+        out.push(Row {
+            header: false,
+            page: a.page,
+            index: a.index,
+            kind: a.kind,
+            text: a.contents.clone(),
+            author: a.author.clone(),
+            when: pdf_date_label(&a.date),
+            selected: selected == Some((a.page, a.index)),
+            editable: matches!(a.kind, AnnotKind::Note | AnnotKind::FreeText),
+        });
+    }
+    out
 }
 
 /// SVG path commands for the preview, offset by `off`: the polyline through `px`, or (`rect`) the box from its first to last point.
@@ -77,7 +126,27 @@ pub fn pdf_date_label(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdf_core::AnnotKind;
+
+    #[test]
+    fn rows_group_by_page_and_mark_selection() {
+        let mk = |page, index, kind, text: &str| AnnotInfo {
+            page,
+            index,
+            kind,
+            contents: text.into(),
+            author: "Ana".into(),
+            date: "D:20261207140300Z".into(),
+            ..annot(page, 0.0, 0.0, 1.0, 1.0)
+        };
+        let a = [mk(0, 0, AnnotKind::Note, "a"), mk(0, 1, AnnotKind::Highlight, "b"), mk(2, 5, AnnotKind::Note, "c")];
+        let r = rows(&a, Some((2, 5)));
+        let shape: Vec<_> = r.iter().map(|r| (r.header, r.page, r.text.as_str())).collect();
+        assert_eq!(shape, [(true, 0, ""), (false, 0, "a"), (false, 0, "b"), (true, 2, ""), (false, 2, "c")]);
+        assert_eq!(r.iter().filter(|r| r.selected).map(|r| (r.page, r.index)).collect::<Vec<_>>(), [(2, 5)]);
+        assert!(r[1].editable && !r[2].editable);
+        assert_eq!((r[1].author.as_str(), r[1].when.as_str()), ("Ana", "2026-12-07 14:03"));
+        assert_eq!(r[2].kind, AnnotKind::Highlight);
+    }
 
     fn annot(page: u16, x: f32, y: f32, w: f32, h: f32) -> AnnotInfo {
         AnnotInfo {

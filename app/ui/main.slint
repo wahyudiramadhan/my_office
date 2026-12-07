@@ -3,6 +3,7 @@ import { DocumentView, HighlightRect, PageItem, SearchBar } from "viewer.slint";
 import { OutlineRow, ThumbItem } from "sidebar.slint";
 import { Rail } from "rail.slint";
 import { RightPanel } from "rightpanel.slint";
+import { AnnotRow } from "comments.slint";
 import { Home, RecentRow } from "home.slint";
 import { CommandItem } from "commands.slint";
 import { Toast } from "toast.slint";
@@ -14,7 +15,7 @@ import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
 import { AnnotEditorBody, AnnotPopover } from "annotpop.slint";
 
-export { CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
+export { AnnotRow, CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
 // Card shared by the in-app dialogs (web has no native ones); Escape = cancel.
 component DialogCard inherits Rectangle {
@@ -147,6 +148,10 @@ export component MainWindow inherits Window {
 
     in property <[ThumbItem]> thumbs <=> rpanel.thumbs;
     in property <[OutlineRow]> outline <=> rpanel.outline;
+    in property <[AnnotRow]> annot-rows <=> rpanel.annot-rows;
+    callback annot-activate(int /* page */, int /* index */);
+    callback annot-delete(int, int);
+    callback annot-edit(int, int);
     in property <int> active-page <=> rpanel.active-page;
     out property <length> thumb-row-height <=> rpanel.thumb-row-height;
     out property <length> thumbs-scroll-y <=> rpanel.thumbs-scroll-y;
@@ -381,6 +386,13 @@ export component MainWindow inherits Window {
                         thumbs-shown: root.right-shown;
                         navigate(p) => { root.navigate(p); }
                         close => { root.right-panel = ""; }
+                        // focus back on `keys` so Delete reaches the shortcut handler
+                        annot-activate(p, i) => {
+                            keys.focus();
+                            root.annot-activate(p, i);
+                        }
+                        annot-delete(p, i) => { root.annot-delete(p, i); }
+                        annot-edit(p, i) => { root.annot-edit(p, i); }
                     }
                     rail := Rail {
                         panel <=> root.right-panel;

@@ -1,0 +1,118 @@
+import { ListView, Palette } from "std-widgets.slint";
+
+export struct AnnotRow {
+    header: bool, // a "Page N" row
+    page: int,
+    index: int,
+    icon: image,
+    title: string, // kind: "Note", "Highlight", …
+    text: string,
+    author: string,
+    when: string,
+    selected: bool,
+    editable: bool,
+}
+
+component RowButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background: ta.has-hover ? Palette.foreground.with-alpha(0.12) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        width: 14px;
+        height: 14px;
+        source: root.icon;
+        colorize: Palette.foreground;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Comments panel: the annotations of the document, grouped by page.
+export component CommentsList inherits Rectangle {
+    in property <[AnnotRow]> rows;
+    callback activate(int /* page */, int /* index */);
+    callback delete(int, int);
+    callback edit(int, int);
+
+    if root.rows.length == 0: Text {
+        text: @tr("No comments yet");
+        color: Palette.foreground.with-alpha(0.6);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ListView {
+        for r in root.rows: Rectangle {
+            height: body.preferred-height;
+            background: r.selected ? Palette.selection-background.with-alpha(0.35)
+                : !r.header && ta.has-hover ? Palette.foreground.with-alpha(0.06) : transparent;
+            border-radius: 6px;
+            accessible-role: list-item;
+            accessible-label: r.header ? @tr("Page {}", r.page + 1) : r.title + ": " + r.text;
+            accessible-item-selected: r.selected;
+            accessible-action-default => {
+                if !r.header {
+                    root.activate(r.page, r.index);
+                }
+            }
+            ta := TouchArea {
+                enabled: !r.header;
+                clicked => { root.activate(r.page, r.index); }
+            }
+            body := VerticalLayout {
+                padding: 6px;
+                spacing: 2px;
+                if r.header: Text {
+                    text: @tr("Page {}", r.page + 1);
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Palette.foreground.with-alpha(0.7);
+                }
+                if !r.header: HorizontalLayout {
+                    spacing: 6px;
+                    Image {
+                        width: 16px;
+                        height: 16px;
+                        source: r.icon;
+                        colorize: Palette.foreground;
+                    }
+                    Text {
+                        text: r.title;
+                        font-weight: 600;
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if r.editable: RowButton {
+                        icon: @image-url("icons/pencil.svg");
+                        label: @tr("Edit");
+                        clicked => { root.edit(r.page, r.index); }
+                    }
+                    RowButton {
+                        icon: @image-url("icons/trash.svg");
+                        label: @tr("Delete");
+                        clicked => { root.delete(r.page, r.index); }
+                    }
+                }
+                if !r.header && r.text != "": Text {
+                    text: r.text;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    // at most 3 lines
+                    max-height: 3 * 17px;
+                    color: Palette.foreground;
+                }
+                if !r.header: Text {
+                    text: r.author == "" ? r.when : r.when == "" ? r.author : r.author + " · " + r.when;
+                    font-size: 11px;
+                    color: Palette.foreground.with-alpha(0.6);
+                }
+            }
+        }
+    }
+}
