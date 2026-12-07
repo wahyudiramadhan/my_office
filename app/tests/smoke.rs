@@ -41,6 +41,8 @@ fn find_opens_search_bar_and_close_reports_to_rust() {
     use std::{cell::Cell, rc::Rc};
     i_slint_backend_testing::init_no_event_loop();
     let w = my_office::MainWindow::new().unwrap();
+    w.set_show_home(false); // the search bar lives in the viewer, hidden while Home shows
+    slint::platform::update_timers_and_animations(); // run `changed show-home` (focuses the viewer) now
     assert!(!w.get_search_open());
     w.invoke_open_search();
     assert!(w.get_search_open());
@@ -59,4 +61,29 @@ fn press_escape(w: &my_office::MainWindow) {
     let k = slint::SharedString::from(Key::Escape);
     w.window().dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
     w.window().dispatch_event(WindowEvent::KeyReleased { text: k });
+}
+
+#[test]
+fn starts_on_home_and_home_button_returns_there() {
+    i_slint_backend_testing::init_no_event_loop();
+    let w = my_office::MainWindow::new().unwrap();
+    assert!(w.get_show_home());
+    w.set_show_home(false);
+    w.invoke_go_home();
+    assert!(w.get_show_home());
+}
+
+#[test]
+fn open_recent_reports_key() {
+    use slint::{ModelRc, VecModel};
+    use std::{cell::RefCell, rc::Rc};
+    i_slint_backend_testing::init_no_event_loop();
+    let w = my_office::MainWindow::new().unwrap();
+    let row = my_office::RecentRow { kind: 1, key: "k1".into(), name: "a.pdf".into(), ..Default::default() };
+    w.set_recent(ModelRc::new(VecModel::from(vec![row])));
+    let got = Rc::new(RefCell::new(String::new()));
+    let g = got.clone();
+    w.on_open_recent(move |k| *g.borrow_mut() = k.into());
+    w.invoke_open_recent("k1".into());
+    assert_eq!(*got.borrow(), "k1");
 }

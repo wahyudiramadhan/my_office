@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { DocumentView, HighlightRect, PageItem, SearchBar, StatusBar, Toolbar } from "viewer.slint";
 import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
-import { RecentRow } from "home.slint";
+import { Home, RecentRow } from "home.slint";
 
 export { HighlightRect, OutlineRow, PageItem, RecentRow, ThumbItem }
 
@@ -66,7 +66,35 @@ export component MainWindow inherits Window {
     // (key, ctrl-or-meta, shift) -> handled; key uses the names shortcuts::resolve expects.
     callback shortcut(string, bool, bool) -> bool;
 
+    in-out property <bool> show-home: true;
+    in property <[RecentRow]> recent;
+    in-out property <string> recent-query;
+    in property <bool> engine-ready;
+    in property <string> engine-status: @tr("Loading PDF engine…");
+    callback new-pdf();
+    callback open-clicked();
+    callback open-recent(string /* key */);
+    callback recent-query-changed(string);
+    callback go-home();
+    go-home => { root.show-home = true; }
+    property <bool> has-doc: root.page-count > 0;
+
+    if root.show-home: Home {
+        recent: root.recent;
+        query <=> root.recent-query;
+        engine-ready: root.engine-ready;
+        engine-status: root.engine-status;
+        has-doc: root.has-doc;
+        new-pdf => { root.new-pdf(); }
+        open-clicked => { root.open-clicked(); }
+        open-recent(k) => { root.open-recent(k); }
+        query-changed(q) => { root.recent-query-changed(q); }
+        show-viewer => { root.show-home = false; }
+    }
+
     keys := FocusScope {
+        // kept alive while Home shows so the view size and Rust state are not reset
+        visible: !root.show-home;
         key-pressed(e) => {
             if root.shortcut(
                     e.text == Key.PageUp ? "PageUp" : e.text == Key.PageDown ? "PageDown"
@@ -78,7 +106,9 @@ export component MainWindow inherits Window {
             reject
         }
         VerticalLayout {
-            toolbar := Toolbar { }
+            toolbar := Toolbar {
+                go-home => { root.go-home(); }
+            }
             HorizontalLayout {
                 vertical-stretch: 1;
                 sidebar := Sidebar {
@@ -115,6 +145,12 @@ export component MainWindow inherits Window {
 
     function apply-theme() {
         Palette.color-scheme = root.theme == "light" ? ColorScheme.light : root.theme == "dark" ? ColorScheme.dark : ColorScheme.unknown;
+    }
+    // shortcuts must reach `keys` again after Home had focus
+    changed show-home => {
+        if !root.show-home {
+            keys.focus();
+        }
     }
     changed theme => {
         root.apply-theme();
