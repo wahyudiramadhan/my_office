@@ -1,0 +1,123 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { CommandItem } from "commands.slint";
+
+// Shared by the panel rows and the tool strip: Slint has no built-in tooltip.
+export component ComingSoonTip inherits Rectangle {
+    in property <bool> shown;
+    visible: root.shown;
+    width: label.preferred-width + 16px;
+    height: 24px;
+    border-radius: 4px;
+    background: Palette.foreground;
+    label := Text {
+        text: @tr("Coming soon");
+        font-size: 12px;
+        color: Palette.background;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ToolRow inherits Rectangle {
+    in property <CommandItem> item;
+    callback clicked();
+    height: 36px;
+    background: ta.has-hover ? Palette.foreground.with-alpha(0.08) : transparent;
+    border-radius: 6px;
+    accessible-role: button;
+    accessible-label: root.item.title;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        opacity: root.item.enabled ? 1 : 0.45;
+        Image {
+            x: 8px;
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            source: root.item.icon;
+            colorize: root.item.tint;
+        }
+        Text {
+            x: 38px;
+            width: parent.width - 46px;
+            text: root.item.title;
+            overflow: elide;
+            font-size: 13px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    ComingSoonTip {
+        x: parent.width - self.width - 8px;
+        y: parent.height - 4px;
+        z: 10;
+        shown: !root.item.enabled && ta.has-hover;
+    }
+}
+
+export component ToolsPanel inherits Rectangle {
+    in property <[CommandItem]> tools;
+    callback close();
+    callback run-command(string);
+    background: Palette.background;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Palette.foreground.with-alpha(0.12);
+    }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+        HorizontalLayout {
+            height: 32px;
+            Text {
+                text: @tr("All tools");
+                font-size: 14px;
+                font-weight: 600;
+                color: Palette.foreground;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 28px;
+                border-radius: 6px;
+                background: x-ta.has-hover ? Palette.foreground.with-alpha(0.12) : transparent;
+                accessible-role: button;
+                accessible-label: @tr("Close panel");
+                accessible-action-default => { root.close(); }
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    source: @image-url("icons/x.svg");
+                    colorize: Palette.foreground;
+                }
+                x-ta := TouchArea { clicked => { root.close(); } }
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                for t in root.tools: ToolRow {
+                    item: t;
+                    clicked => { root.run-command(t.id); }
+                }
+            }
+        }
+        Rectangle {
+            height: 32px;
+            border-radius: 6px;
+            background: vm-ta.has-hover ? Palette.foreground.with-alpha(0.08) : transparent;
+            accessible-role: button;
+            accessible-label: @tr("View more");
+            accessible-action-default => { root.run-command("app.palette"); }
+            Text {
+                x: 8px;
+                text: @tr("View more");
+                font-size: 13px;
+                color: Palette.accent-background;
+                vertical-alignment: center;
+            }
+            vm-ta := TouchArea { clicked => { root.run-command("app.palette"); } }
+        }
+    }
+}

@@ -25,6 +25,8 @@ export component DocumentView inherits Rectangle {
     in property <[HighlightRect]> highlights;
     // pointer is over a text run: show the text cursor
     in property <bool> over-text;
+    // Hand tool: dragging scrolls, no text selection
+    in property <bool> hand;
     // page index and position in px relative to the page's top-left corner
     callback pointer-down(int, length, length);
     callback pointer-move(int, length, length);
@@ -70,8 +72,11 @@ export component DocumentView inherits Rectangle {
                 visible: p.loaded;
             }
             TouchArea {
-                mouse-cursor: root.over-text ? MouseCursor.text : MouseCursor.default;
+                mouse-cursor: root.over-text && !root.hand ? MouseCursor.text : MouseCursor.default;
                 pointer-event(e) => {
+                    if root.hand {
+                        return;
+                    }
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                         root.pointer-down(p.index, self.mouse-x, self.mouse-y);
                     } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
@@ -89,6 +94,23 @@ export component DocumentView inherits Rectangle {
             width: h.w;
             height: h.h;
             background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : #3584e459;
+        }
+    }
+
+    // above the pages so its coordinates stay fixed while the content scrolls
+    if root.hand: TouchArea {
+        property <length> start-x;
+        property <length> start-y;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.start-x = sv.content-x - self.mouse-x;
+                self.start-y = sv.content-y - self.mouse-y;
+            }
+        }
+        moved => {
+            sv.content-x = clamp(self.start-x + self.mouse-x, min(0px, sv.visible-width - sv.content-width), 0px);
+            sv.content-y = clamp(self.start-y + self.mouse-y, min(0px, sv.visible-height - sv.content-height), 0px);
         }
     }
 

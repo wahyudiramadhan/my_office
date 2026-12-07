@@ -6,6 +6,8 @@ import { CommandItem } from "commands.slint";
 import { Toast } from "toast.slint";
 import { TabRow, TopBar } from "topbar.slint";
 import { ModeBar } from "modebar.slint";
+import { ToolsPanel } from "toolspanel.slint";
+import { ToolStrip } from "toolstrip.slint";
 
 export { CommandItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -82,8 +84,12 @@ export component MainWindow inherits Window {
     callback go-home();
     callback run-command(string /* command id */);
     in-out property <string> mode <=> modebar.mode;
-    callback mode-changed <=> modebar.mode-changed;
+    callback mode-changed(string);
     in property <[CommandItem]> tools;
+    in-out property <bool> left-open: true;
+    in-out property <string> tool: "select";
+    // Task 9 adds `organize-open` to this condition
+    property <bool> panels-visible: root.mode != "read" && root.left-open;
     in property <string> info-text <=> modebar.info-text;
     in property <string> about-version <=> modebar.about-version;
     in property <string> find-shortcut <=> modebar.find-shortcut;
@@ -142,10 +148,22 @@ export component MainWindow inherits Window {
                 modebar := ModeBar {
                     height: 40px;
                     run-command(id) => { root.run-command(id); }
+                    mode-changed(m) => {
+                        if m != "read" {
+                            root.left-open = true;
+                        }
+                        root.mode-changed(m);
+                    }
                 }
                 toolbar := Toolbar { }
                 HorizontalLayout {
                     vertical-stretch: 1;
+                    if root.panels-visible: ToolsPanel {
+                        width: 280px;
+                        tools: root.tools;
+                        close => { root.left-open = false; }
+                        run-command(id) => { root.run-command(id); }
+                    }
                     sidebar := Sidebar {
                         width: 152px;
                     }
@@ -162,9 +180,16 @@ export component MainWindow inherits Window {
                             }
                         }
                         view := DocumentView {
+                            hand: root.tool == "hand";
                             pointer-down(p, x, y) => {
                                 keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
                                 root.pointer-down(p, x, y);
+                            }
+                            if root.mode != "read": ToolStrip {
+                                x: 12px;
+                                y: 12px;
+                                tool <=> root.tool;
+                                run-command(id) => { root.run-command(id); }
                             }
                         }
                     }

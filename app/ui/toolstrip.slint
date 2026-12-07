@@ -1,0 +1,86 @@
+import { Palette } from "std-widgets.slint";
+import { ComingSoonTip } from "toolspanel.slint";
+
+component StripButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> soon;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: root.active ? Palette.accent-background.with-alpha(0.2)
+        : ta.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Image {
+        width: 16px;
+        height: 16px;
+        opacity: root.soon ? 0.45 : 1;
+        source: root.icon;
+        colorize: root.active ? Palette.accent-background : Palette.foreground;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    ComingSoonTip {
+        x: parent.width + 6px;
+        y: (parent.height - self.height) / 2;
+        z: 10;
+        shown: root.soon && ta.has-hover;
+    }
+}
+
+export component ToolStrip inherits Rectangle {
+    in-out property <string> tool: "select";
+    callback run-command(string);
+    width: 40px;
+    height: 6 * 32px + 5 * 2px + 8px;
+    border-radius: 8px;
+    background: Palette.alternate-background;
+    border-width: 1px;
+    border-color: Palette.foreground.with-alpha(0.15);
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000033;
+    drop-shadow-offset-y: 2px;
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+        StripButton {
+            icon: @image-url("icons/mouse-pointer-2.svg");
+            label: @tr("Select");
+            active: root.tool == "select";
+            clicked => { root.tool = "select"; }
+        }
+        StripButton {
+            icon: @image-url("icons/hand.svg");
+            label: @tr("Hand");
+            active: root.tool == "hand";
+            clicked => { root.tool = "hand"; }
+        }
+        StripButton {
+            icon: @image-url("icons/message-square.svg");
+            label: @tr("Comment");
+            soon: true;
+            clicked => { root.run-command("annot.comment"); }
+        }
+        StripButton {
+            icon: @image-url("icons/highlighter.svg");
+            label: @tr("Highlight");
+            soon: true;
+            clicked => { root.run-command("annot.highlight"); }
+        }
+        StripButton {
+            icon: @image-url("icons/pen.svg");
+            label: @tr("Pen");
+            soon: true;
+            clicked => { root.run-command("annot.pen"); }
+        }
+        StripButton {
+            icon: @image-url("icons/pencil.svg");
+            label: @tr("Draw");
+            soon: true;
+            clicked => { root.run-command("annot.draw"); }
+        }
+    }
+}
