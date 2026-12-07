@@ -1,8 +1,9 @@
 import { Palette } from "std-widgets.slint";
 import { DocumentView, HighlightRect, PageItem, SearchBar, StatusBar, Toolbar } from "viewer.slint";
 import { OutlineRow, Sidebar, ThumbItem } from "sidebar.slint";
+import { RecentRow } from "home.slint";
 
-export { HighlightRect, OutlineRow, PageItem, ThumbItem }
+export { HighlightRect, OutlineRow, PageItem, RecentRow, ThumbItem }
 
 export component MainWindow inherits Window {
     // Exposed so Rust (and tests) can read the title; Window's own `title` has no generated getter.

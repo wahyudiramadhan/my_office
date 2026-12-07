@@ -1,5 +1,6 @@
 pub mod app;
 pub mod geometry;
+pub mod home;
 pub mod layout;
 pub mod open_flow;
 pub mod page_cache;
