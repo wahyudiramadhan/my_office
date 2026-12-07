@@ -254,13 +254,15 @@ export component MainWindow inherits Window {
     }
 
     palette := PopupWindow {
-        width: min(640px, root.width - 32px);
-        x: (root.width - self.width) / 2;
-        y: topbar.height + 48px;
+        width: min(640px, view.width - 32px);
+        height: palette-body.height;
+        x: view.absolute-position.x + (view.width - self.width) / 2;
+        y: topbar.height + 40px + 8px;
         close-policy: close-on-click-outside;
         palette-body := CommandPaletteBody {
             width: parent.width;
             items: root.palette-items;
+            max-rows: Math.max(1, Math.floor((root.height - topbar.height - 40px - 8px - 52px - 16px) / 36px));
             open-tick: root.palette-tick;
             query-changed(q) => { root.palette-query-changed(q); }
             run(id) => {
@@ -272,6 +274,13 @@ export component MainWindow inherits Window {
                 palette.close();
                 keys.focus();
             }
+        }
+    }
+
+    property <bool> palette-open: palette.is-open;
+    changed palette-open => {
+        if !root.palette-open {
+            keys.focus();
         }
     }
 

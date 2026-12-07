@@ -10,6 +10,9 @@ export component CommandPaletteBody inherits Rectangle {
     callback dismiss();
 
     in property <int> open-tick;
+    in property <int> max-rows: 12;
+    property <int> visible-rows: Math.min(root.items.length, root.max-rows);
+    init => { root.reset(); }
     changed open-tick => { root.reset(); }
     function reset() {
         edit.text = "";
@@ -29,7 +32,7 @@ export component CommandPaletteBody inherits Rectangle {
         }
     }
 
-    height: 52px + Math.min(root.items.length, 12) * 36px + 8px;
+    height: 52px + root.visible-rows * 36px + 8px;
     background: Palette.alternate-background;
     border-radius: 8px;
     border-width: 1px;
@@ -73,10 +76,11 @@ export component CommandPaletteBody inherits Rectangle {
             x: 4px;
             y: 52px;
             width: parent.width - 8px;
-            height: Math.min(root.items.length, 12) * 36px;
+            height: root.visible-rows * 36px;
             content-height: root.items.length * 36px;
             for it[i] in root.items: Rectangle {
                 y: i * 36px;
+                width: list.visible-width;
                 height: 36px;
                 border-radius: 6px;
                 background: i == root.sel ? Palette.foreground.with-alpha(0.12)
@@ -94,8 +98,7 @@ export component CommandPaletteBody inherits Rectangle {
                         colorize: it.tint;
                     }
                     Text {
-                        x: 38px;
-                        width: parent.width - 38px - 160px;
+                                                width: parent.width - 38px - 160px;
                         text: it.title;
                         overflow: elide;
                         font-size: 13px;

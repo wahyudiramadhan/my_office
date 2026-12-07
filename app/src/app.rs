@@ -1061,6 +1061,13 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             run_command(&ui, st, "file.open");
             return true;
         }
+        if sc == Some(Shortcut::Palette) {
+            if ui.get_show_home() {
+                return false;
+            }
+            run_command(&ui, st, "app.palette");
+            return true;
+        }
         if ui.get_show_home() || current_page(st).is_none() {
             return false;
         }
@@ -1074,7 +1081,6 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             Some(Shortcut::PageFirst) => "page.first",
             Some(Shortcut::PageLast) => "page.last",
             Some(Shortcut::Find) => "search.text",
-            Some(Shortcut::Palette) => "app.palette",
             Some(Shortcut::Copy) => return copy_selection(&st.borrow()),
             Some(Shortcut::CloseTab) => "tab.close",
             Some(Shortcut::NextTab) => "tab.next",
