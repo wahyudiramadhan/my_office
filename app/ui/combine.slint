@@ -45,7 +45,9 @@ export component CombineBody inherits Rectangle {
     FocusScope {
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
-                root.cancel();
+                if !root.busy {
+                    root.cancel();
+                }
                 return accept;
             }
             reject
@@ -74,18 +76,19 @@ export component CombineBody inherits Rectangle {
                     RowButton {
                         icon: @image-url("icons/chevron-up.svg");
                         label: @tr("Move up");
-                        enabled: i > 0;
+                        enabled: i > 0 && !root.busy;
                         clicked => { root.move-row(i, -1); }
                     }
                     RowButton {
                         icon: @image-url("icons/chevron-down.svg");
                         label: @tr("Move down");
-                        enabled: i < root.names.length - 1;
+                        enabled: i < root.names.length - 1 && !root.busy;
                         clicked => { root.move-row(i, 1); }
                     }
                     RowButton {
                         icon: @image-url("icons/x.svg");
                         label: @tr("Remove");
+                        enabled: !root.busy;
                         clicked => { root.remove(i); }
                     }
                 }
@@ -98,11 +101,13 @@ export component CombineBody inherits Rectangle {
                 spacing: 8px;
                 add-btn := Button {
                     text: @tr("Add files…");
+                    enabled: !root.busy;
                     clicked => { root.add(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
                     text: @tr("Cancel");
+                    enabled: !root.busy;
                     clicked => { root.cancel(); }
                 }
                 Button {

@@ -1608,10 +1608,12 @@ fn pick_combine(_ui: &MainWindow) {
         let ui = _ui.as_weak();
         let spawned = slint::spawn_local(async move {
             let Some(files) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_files().await else { return };
+            let Some(ui) = ui.upgrade() else { return };
             for f in files {
-                let bytes = f.read().await;
-                let Some(ui) = ui.upgrade() else { return };
-                combine_add(&ui, f.file_name(), bytes);
+                match std::fs::read(f.path()) {
+                    Ok(bytes) => combine_add(&ui, f.file_name(), bytes),
+                    Err(_) => ui.invoke_show_toast(format!("Couldn't read \"{}\"", f.file_name()).into()),
+                }
             }
         });
         if let Err(e) = spawned {
@@ -1632,6 +1634,9 @@ fn wire_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
     ui.on_combine_move({
         let (w, st) = (ui.as_weak(), st.clone());
         move |i, d| {
+            if w.unwrap().get_combine_busy() {
+                return;
+            }
             let mut s = st.borrow_mut();
             let (i, j) = (i as usize, (i + d) as usize); // a negative index wraps to huge: out of range
             if i < s.combine_files.len() && j < s.combine_files.len() {
@@ -1643,6 +1648,9 @@ fn wire_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
     ui.on_combine_remove({
         let (w, st) = (ui.as_weak(), st.clone());
         move |i| {
+            if w.unwrap().get_combine_busy() {
+                return;
+            }
             let mut s = st.borrow_mut();
             if (i as usize) < s.combine_files.len() {
                 s.combine_files.remove(i as usize);
@@ -1652,7 +1660,12 @@ fn wire_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
     });
     ui.on_combine_add({
         let w = ui.as_weak();
-        move || pick_combine(&w.unwrap())
+        move || {
+            let ui = w.unwrap();
+            if !ui.get_combine_busy() {
+                pick_combine(&ui);
+            }
+        }
     });
     ui.on_combine_run({
         let (w, st) = (ui.as_weak(), st.clone());
@@ -1670,6 +1683,10 @@ fn wire_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
         let (w, st) = (ui.as_weak(), st.clone());
         move || {
             let ui = w.unwrap();
+            // a running Combine would open its result anyway; the dialog waits for it
+            if ui.get_combine_busy() {
+                return;
+            }
             st.borrow_mut().combine_files.clear();
             refresh_combine(&ui, &st.borrow());
             ui.invoke_close_combine();
