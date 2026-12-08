@@ -13,6 +13,8 @@ export component SignPad inherits VerticalLayout {
     callback save(string /* tab */, string /* typed text */);
     property <bool> empty: root.tab == "draw" ? root.ink-path == "" : input.text == "";
     spacing: 12px;
+    // Esc is caught by the dialog's FocusScope, so focus must be inside it on the Draw tab too
+    init => { pad-focus.focus(); }
     HorizontalLayout {
         alignment: start;
         spacing: 2px;
@@ -54,10 +56,12 @@ export component SignPad inherits VerticalLayout {
             horizontal-alignment: center;
             overflow: elide;
         }
+        pad-focus := FocusScope {}
         if root.tab == "draw": TouchArea {
             mouse-cursor: crosshair;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    pad-focus.focus();
                     root.stroke-down(clamp(self.mouse-x, 0px, self.width), clamp(self.mouse-y, 0px, self.height));
                 }
             }
