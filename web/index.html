@@ -131,7 +131,9 @@
       });
       // Combine files: every picked file, in order (the app clicks this input).
       document.getElementById("combine").addEventListener("change", async (e) => {
-        for (const f of e.target.files) app.combine_add_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
+        const files = [...e.target.files];
+        const bufs = await Promise.all(files.map((f) => f.arrayBuffer()));
+        files.forEach((f, i) => app.combine_add_pdf(f.name, new Uint8Array(bufs[i])));
         e.target.value = "";
       });
     });

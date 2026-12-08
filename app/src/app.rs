@@ -1593,6 +1593,9 @@ fn refresh_combine(ui: &MainWindow, s: &AppState) {
 }
 
 fn open_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
+    if ui.get_combine_busy() {
+        return;
+    }
     st.borrow_mut().combine_files.clear(); // files picked after an earlier Cancel
     refresh_combine(ui, &st.borrow());
     ui.invoke_open_combine();
