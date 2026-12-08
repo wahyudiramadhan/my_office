@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -11,6 +11,26 @@ pub struct Settings {
     pub theme: String,
     /// Written into new annotations; empty in the file means `default_author()`.
     pub author: String,
+    /// The one saved signature; corrupt or unknown values read as none.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub signature: Option<StoredSignature>,
+}
+
+/// A signature as drawn (points 0..=1 in its box, top-left origin) or typed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type")]
+pub enum StoredSignature {
+    Strokes { strokes: Vec<Vec<[f32; 2]>>, aspect: f32 /* width / height */ },
+    Typed { text: String },
+}
+
+/// Any JSON is accepted; a signature that does not parse or has no usable shape becomes `None`.
+fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<StoredSignature>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok().filter(|s| match s {
+        StoredSignature::Strokes { strokes, aspect } => aspect.is_finite() && *aspect > 0.0 && !strokes.is_empty(),
+        StoredSignature::Typed { text } => !text.trim().is_empty(),
+    }))
 }
 
 /// Desktop: `$USER`, else `$USERNAME`; web, or neither set: "User".
@@ -113,6 +133,27 @@ mod tests {
         assert_eq!(load_settings(&d.join("bad.json")).theme, "system");
         std::fs::write(d.join("odd.json"), r#"{"theme":"purple"}"#).unwrap();
         assert_eq!(load_settings(&d.join("odd.json")).theme, "system");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn signature_round_trips_and_bad_value_is_none() {
+        let d = scratch("sig");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        for sig in [r#"{"type":"Bogus"}"#, "5", r#"{"type":"Strokes","strokes":[],"aspect":-1}"#] {
+            std::fs::write(&f, format!(r#"{{"theme":"dark","author":"Budi","signature":{sig}}}"#)).unwrap();
+            let s = load_settings(&f);
+            assert_eq!((s.theme.as_str(), s.author.as_str(), &s.signature), ("dark", "Budi", &None), "{sig}");
+        }
+        for sig in [
+            StoredSignature::Strokes { strokes: vec![vec![[0.0, 1.0], [1.0, 0.5]]], aspect: 2.5 },
+            StoredSignature::Typed { text: "Budi".into() },
+        ] {
+            let s = Settings { theme: "light".into(), author: "Ani".into(), signature: Some(sig) };
+            save_settings(&f, &s).unwrap();
+            assert_eq!(load_settings(&f), s);
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

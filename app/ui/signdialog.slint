@@ -1,0 +1,106 @@
+import { Button, LineEdit, Palette } from "std-widgets.slint";
+import { Chip } from "annotpop.slint";
+
+// Body of "Create signature": Draw or Type on a 400×150 canvas, then Clear / Cancel / Save.
+export component SignPad inherits VerticalLayout {
+    in-out property <string> tab: "draw"; // "draw" | "type"
+    // the drawn strokes as SVG path commands in canvas px (kept in Rust)
+    in property <string> ink-path;
+    callback stroke-down(length, length);
+    callback stroke-move(length, length);
+    callback clear();
+    callback cancel();
+    callback save(string /* tab */, string /* typed text */);
+    property <bool> empty: root.tab == "draw" ? root.ink-path == "" : input.text == "";
+    spacing: 12px;
+    // Esc is caught by the dialog's FocusScope, so focus must be inside it on the Draw tab too
+    init => { pad-focus.focus(); }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 2px;
+        Chip {
+            text: @tr("Draw");
+            active: root.tab == "draw";
+            clicked => { root.tab = "draw"; }
+        }
+        Chip {
+            text: @tr("Type");
+            active: root.tab == "type";
+            clicked => {
+                root.tab = "type";
+                input.focus();
+            }
+        }
+    }
+    Rectangle {
+        width: 400px;
+        height: 150px;
+        background: white;
+        border-width: 1px;
+        border-color: Palette.border;
+        if root.tab == "draw" && root.ink-path != "": Path {
+            width: 400px;
+            height: 150px;
+            viewbox-width: 400;
+            viewbox-height: 150;
+            commands: root.ink-path;
+            stroke: #1B3A8C;
+            stroke-width: 2px;
+        }
+        if root.tab == "type": Text {
+            width: 100%;
+            text: input.text;
+            color: #1B3A8C;
+            font-size: 44px;
+            font-italic: true;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        pad-focus := FocusScope {}
+        if root.tab == "draw": TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    pad-focus.focus();
+                    root.stroke-down(clamp(self.mouse-x, 0px, self.width), clamp(self.mouse-y, 0px, self.height));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.stroke-move(clamp(self.mouse-x, 0px, self.width), clamp(self.mouse-y, 0px, self.height));
+                }
+            }
+        }
+    }
+    input := LineEdit {
+        visible: root.tab == "type";
+        height: root.tab == "type" ? self.preferred-height : 0px;
+        accessible-label: @tr("Signature text");
+        accepted => {
+            if !root.empty {
+                root.save(root.tab, self.text);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: @tr("Clear");
+            clicked => {
+                input.text = "";
+                root.clear();
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: @tr("Cancel");
+            clicked => { root.cancel(); }
+        }
+        Button {
+            text: @tr("Save");
+            primary: true;
+            enabled: !root.empty;
+            clicked => { root.save(root.tab, input.text); }
+        }
+    }
+}

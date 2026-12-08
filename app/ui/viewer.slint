@@ -1,4 +1,5 @@
 import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { FieldEdit, FieldOptions } from "fieldedit.slint";
 
 export struct PageItem {
     index: int,
@@ -17,7 +18,7 @@ export struct HighlightRect {
     y: length,
     w: length,
     h: length,
-    kind: int, // 0 hit, 1 active hit, 2 selection, 3 selected annotation (outline only)
+    kind: int, // 0 hit, 1 active hit, 2 selection, 3 selected annotation (outline only), 4 form field
 }
 
 export component DocumentView inherits Rectangle {
@@ -32,6 +33,21 @@ export component DocumentView inherits Rectangle {
     // stroke or box being drawn: SVG path commands in content px (viewbox = content size)
     in property <string> preview-path;
     in property <color> preview-color;
+    // form fields (kind 4) are drawn only while this is on
+    in property <bool> show-fields;
+    // field open on the page: 0 none, 1 typing (FieldEdit), 2 options (FieldOptions); box in content px
+    in property <int> field-mode;
+    in property <HighlightRect> field-box;
+    in property <bool> field-multiline;
+    in property <length> field-font;
+    in property <[string]> field-options;
+    callback field-edited(string);
+    callback field-accepted();
+    callback field-cancel();
+    callback field-choose(int);
+    public function start-field-edit(text: string) {
+        fe.start(text);
+    }
     // content px (0,0) relative to this view's top-left (scroll and centring applied)
     out property <length> origin-x: sv.content-x + max(0px, (sv.visible-width - root.content-width) / 2);
     out property <length> origin-y: sv.content-y;
@@ -99,13 +115,36 @@ export component DocumentView inherits Rectangle {
         }
 
         for h in root.highlights: Rectangle {
+            visible: h.kind != 4 || root.show-fields;
             x: h.x + max(0px, (sv.visible-width - root.content-width) / 2);
             y: h.y;
             width: h.w;
             height: h.h;
-            background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : h.kind == 2 ? #3584e459 : transparent;
-            border-width: h.kind == 3 ? 2px : 0px;
-            border-color: Palette.accent-background;
+            background: h.kind == 0 ? #ffd60059 : h.kind == 1 ? #ff8c0080 : h.kind == 2 ? #3584e459 : h.kind == 4 ? #2F80ED33 : transparent;
+            border-width: h.kind == 3 ? 2px : h.kind == 4 ? 1px : 0px;
+            border-color: h.kind == 4 ? #2F80ED : Palette.accent-background;
+        }
+
+        // always there (hidden when unused) so start-field-edit can reach it
+        fe := FieldEdit {
+            visible: root.field-mode == 1;
+            x: root.field-box.x + max(0px, (sv.visible-width - root.content-width) / 2);
+            y: root.field-box.y;
+            width: root.field-box.w;
+            height: root.field-box.h;
+            multiline: root.field-multiline;
+            font-size: root.field-font;
+            edited(t) => { root.field-edited(t); }
+            accepted => { root.field-accepted(); }
+            cancel => { root.field-cancel(); }
+        }
+
+        if root.field-mode == 2: FieldOptions {
+            x: root.field-box.x + max(0px, (sv.visible-width - root.content-width) / 2);
+            y: root.field-box.y + root.field-box.h;
+            width: max(root.field-box.w, 160px);
+            options: root.field-options;
+            choose(i) => { root.field-choose(i); }
         }
 
         if root.preview-path != "": Path {

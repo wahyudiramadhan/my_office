@@ -15,9 +15,9 @@ pub fn get(name: &str) -> Image {
     let svg = icons![
         "arrow-right-left", "badge-check", "book-open", "bookmark", "chevron-down",
         "chevron-left", "chevron-right", "chevron-up", "chevrons-down", "chevrons-up",
-        "circle-question-mark", "columns-2", "command", "copy", "file-down", "file-input",
+        "circle", "circle-question-mark", "columns-2", "command", "copy", "file-down", "file-input",
         "file-output", "file-pen", "file-plus", "file-text", "file", "files", "folder-open",
-        "hand", "hash", "highlighter", "house", "info", "layers", "layout-grid", "maximize",
+        "hand", "hash", "highlighter", "house", "info", "layers", "layout-grid", "lock", "maximize",
         "menu", "message-square", "monitor", "moon", "mouse-pointer-2", "move-horizontal",
         "paperclip", "pen-line", "pen", "pencil", "plus", "printer", "rectangle-horizontal",
         "redo-2", "rotate-ccw", "rotate-cw", "save", "scan-text", "scan", "scissors", "scroll-text",

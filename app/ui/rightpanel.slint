@@ -1,6 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { OutlineList, OutlineRow, ThumbItem, ThumbList } from "sidebar.slint";
 import { AnnotRow, CommentsList } from "comments.slint";
+import { FormList, FormRow } from "formpanel.slint";
 
 // Right side panel: Pages (thumbnails), Bookmarks (outline) and Comments are real, the rest are placeholders.
 export component RightPanel inherits Rectangle {
@@ -9,6 +10,8 @@ export component RightPanel inherits Rectangle {
     in property <[ThumbItem]> thumbs;
     in property <[OutlineRow]> outline;
     in property <[AnnotRow]> annot-rows;
+    in property <[FormRow]> form-rows;
+    in property <bool> can-clear-form;
     in property <int> active-page;
     in property <bool> thumbs-shown;
     out property <length> thumb-row-height <=> tl.thumb-row-height;
@@ -21,6 +24,8 @@ export component RightPanel inherits Rectangle {
     callback annot-activate(int, int);
     callback annot-delete(int, int);
     callback annot-edit(int, int);
+    callback form-activate(int, int);
+    callback form-clear();
 
     property <string> title: root.kind == "comments" ? @tr("Comments")
         : root.kind == "bookmarks" ? @tr("Bookmarks")
@@ -88,7 +93,13 @@ export component RightPanel inherits Rectangle {
                 delete(p, i) => { root.annot-delete(p, i); }
                 edit(p, i) => { root.annot-edit(p, i); }
             }
-            if root.kind != "pages" && root.kind != "bookmarks" && root.kind != "comments": Text {
+            if root.kind == "form": FormList {
+                rows: root.form-rows;
+                can-clear: root.can-clear-form;
+                activate(p, i) => { root.form-activate(p, i); }
+                clear => { root.form-clear(); }
+            }
+            if root.kind != "pages" && root.kind != "bookmarks" && root.kind != "comments" && root.kind != "form": Text {
                 text: @tr("{} — coming soon", root.title);
                 color: Palette.foreground.with-alpha(0.6);
                 horizontal-alignment: center;

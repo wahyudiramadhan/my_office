@@ -1,0 +1,120 @@
+import { Button, ListView, Palette } from "std-widgets.slint";
+
+export struct FormRow {
+    header: bool, // a "Page N" row
+    page: int,
+    index: int,
+    icon: image,
+    label: string,
+    value: string,
+    locked: bool,
+}
+
+// Form panel: the fields of the document, grouped by page, and "Clear form".
+export component FormList inherits Rectangle {
+    in property <[FormRow]> rows;
+    in property <bool> can-clear;
+    callback activate(int /* page */, int /* index */);
+    callback clear();
+
+    property <bool> confirming;
+
+    if root.rows.length == 0: Text {
+        text: @tr("This document has no form fields");
+        color: Palette.foreground.with-alpha(0.6);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.rows.length > 0: VerticalLayout {
+        spacing: 6px;
+        ListView {
+            vertical-stretch: 1;
+            for r in root.rows: Rectangle {
+                height: body.preferred-height;
+                background: !r.header && ta.has-hover ? Palette.foreground.with-alpha(0.06) : transparent;
+                border-radius: 6px;
+                accessible-role: list-item;
+                accessible-label: r.header ? @tr("Page {}", r.page + 1) : r.label + ": " + r.value;
+                accessible-action-default => {
+                    if !r.header {
+                        root.activate(r.page, r.index);
+                    }
+                }
+                ta := TouchArea {
+                    enabled: !r.header;
+                    clicked => { root.activate(r.page, r.index); }
+                }
+                body := HorizontalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    if r.header: Text {
+                        text: @tr("Page {}", r.page + 1);
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Palette.foreground.with-alpha(0.7);
+                    }
+                    if !r.header: Image {
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        source: r.icon;
+                        colorize: Palette.foreground;
+                    }
+                    if !r.header: Text {
+                        text: r.label;
+                        font-weight: 600;
+                        color: Palette.foreground;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if !r.header: Text {
+                        text: r.value;
+                        color: Palette.foreground.with-alpha(0.7);
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if !r.header && r.locked: Image {
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("icons/lock.svg");
+                        colorize: Palette.foreground.with-alpha(0.6);
+                        accessible-role: text;
+                        accessible-label: @tr("Read-only");
+                    }
+                }
+            }
+        }
+        if root.confirming: VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: @tr("Clear all form fields?");
+                color: Palette.foreground;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.confirming = false; }
+                }
+                Button {
+                    text: @tr("Clear form");
+                    primary: true;
+                    clicked => {
+                        root.confirming = false;
+                        root.clear();
+                    }
+                }
+            }
+        }
+        if !root.confirming: Button {
+            text: @tr("Clear form");
+            enabled: root.can-clear;
+            clicked => { root.confirming = true; }
+        }
+    }
+}

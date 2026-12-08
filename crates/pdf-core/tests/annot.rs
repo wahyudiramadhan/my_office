@@ -1,6 +1,6 @@
 mod common;
 use common::{fixture, store};
-use pdf_core::{AnnotInfo, AnnotKind, CoreError, DocId, DocStore, EditOp, MarkupStyle, NewAnnot, RectPt, Rotation};
+use pdf_core::{SignatureArt, AnnotInfo, AnnotKind, CoreError, DocId, DocStore, EditOp, MarkupStyle, NewAnnot, RectPt, Rotation};
 
 const WHEN: i64 = 1_796_634_000_000; // 2026-12-07 09:00 UTC
 const RED: [u8; 3] = [255, 0, 0];
@@ -224,4 +224,81 @@ fn rename_keeps_doc_and_changes_path() {
     s.rename(id, "baru.pdf").unwrap();
     let info = s.info(id).unwrap();
     assert_eq!((info.path.to_str(), info.page_count), (Some("baru.pdf"), 3));
+}
+
+#[test]
+fn signature_strokes_and_typed_round_trip() {
+    let (mut s, id) = open("hello-3p.pdf");
+    let (r1, r2) = (rect(100.0, 300.0, 160.0, 60.0), rect(300.0, 300.0, 160.0, 40.0));
+    let strokes = SignatureArt::Strokes(vec![vec![(0.0, 0.8), (0.5, 0.1), (1.0, 0.7)], vec![(0.1, 0.9), (0.9, 0.9)]]);
+    add(&mut s, id, 0, NewAnnot::Signature { rect: r1, art: strokes }).unwrap();
+    add(&mut s, id, 0, NewAnnot::Signature { rect: r2, art: SignatureArt::Typed("Budi Santoso".into()) }).unwrap();
+    let list = s.annotations(id).unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    for (a, r) in list.iter().zip([r1, r2]) {
+        assert_eq!(a.kind, AnnotKind::Signature);
+        assert!(near(a.rect, r), "{:?} vs {r:?}", a.rect);
+        assert!(inked(&s, id, 0, a.rect), "{a:?}: not drawn");
+    }
+    assert!(has_ap(s.bytes(id).unwrap(), 0));
+    let mut t = store();
+    let id2 = t.open_bytes("s.pdf", s.bytes(id).unwrap().to_vec(), None).unwrap().id;
+    let list = t.annotations(id2).unwrap();
+    assert_eq!(list.iter().filter(|a| a.kind == AnnotKind::Signature).count(), 2);
+    assert!(list.iter().all(|a| inked(&t, id2, 0, a.rect)));
+}
+
+#[test]
+fn rejects_empty_signature() {
+    let (mut s, id) = open("hello-3p.pdf");
+    let r = rect(100.0, 300.0, 160.0, 60.0);
+    for art in [SignatureArt::Strokes(vec![]), SignatureArt::Typed("  ".into())] {
+        let e = add(&mut s, id, 0, NewAnnot::Signature { rect: r, art }).unwrap_err();
+        assert!(matches!(e, CoreError::InvalidEdit(_)), "{e:?}");
+    }
+}
+
+/// Non-white pixel bbox (w, h) and whether the dark ones are bluish, inside `r` of the 1x render.
+fn ink(s: &DocStore, id: DocId, r: RectPt) -> (u32, u32, bool) {
+    let img = s.render_page(id, 0, 1.0, Rotation::R0).unwrap();
+    let (mut x0, mut y0, mut x1, mut y1, mut blue, mut dark) = (u32::MAX, u32::MAX, 0, 0, 0, 0);
+    for y in (r.y.max(0.0) as u32)..(((r.y + r.h) as u32).min(img.height)) {
+        for x in (r.x.max(0.0) as u32)..(((r.x + r.w) as u32).min(img.width)) {
+            let p = &img.rgba[((y * img.width + x) * 4) as usize..][..3];
+            if p == [255, 255, 255] {
+                continue;
+            }
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            if p[0] < 140 && p[1] < 140 {
+                dark += 1;
+                blue += (p[2] as i32 - p[0] as i32 > 40 && p[2] as i32 - p[1] as i32 > 20) as u32;
+            }
+        }
+    }
+    (x1.saturating_sub(x0), y1.saturating_sub(y0), dark > 0 && blue * 10 >= dark * 9)
+}
+
+#[test]
+fn signatures_are_blue_and_upright_on_rotated_page() {
+    for (name, turn) in [("hello-3p.pdf", false), ("hello-3p.pdf", true), ("rotated-90.pdf", false)] {
+        let (mut s, id) = open(name);
+        if turn {
+            s.edit(id, EditOp::RotatePages { pages: vec![0], quarter_turns: 1 }).unwrap();
+        }
+        let (r1, r2) = (rect(60.0, 300.0, 160.0, 50.0), rect(60.0, 400.0, 160.0, 50.0));
+        let st = SignatureArt::Strokes(vec![vec![(0.0, 0.5), (1.0, 0.5)], vec![(0.0, 0.9), (1.0, 0.9)]]);
+        add(&mut s, id, 0, NewAnnot::Signature { rect: r1, art: st }).unwrap();
+        add(&mut s, id, 0, NewAnnot::Signature { rect: r2, art: SignatureArt::Typed("Budi Santoso".into()) }).unwrap();
+        let mut t = store();
+        let id2 = t.open_bytes("s.pdf", s.bytes(id).unwrap().to_vec(), None).unwrap().id;
+        let list = t.annotations(id2).unwrap();
+        for (a, r) in list.iter().filter(|a| a.kind == AnnotKind::Signature).zip([r1, r2]) {
+            assert!(near(a.rect, r), "{name}: {:?} vs {r:?}", a.rect);
+            let (w, h, bluish) = ink(&t, id2, a.rect);
+            assert!(w > 0 && bluish, "{name} turned={turn}: {r:?} {:?} {w}x{h} bluish={bluish}", a.rect);
+            if r == r2 {
+                assert!(w > 2 * h, "{name}: typed ink not horizontal: {w}x{h}");
+            }
+        }
+    }
 }

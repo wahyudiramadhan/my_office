@@ -1,0 +1,77 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+
+// Typing into a text field, laid over the field's box. Enter (one line) = accepted, Escape = cancel.
+export component FieldEdit inherits Rectangle {
+    in property <bool> multiline;
+    in property <length> font-size;
+    callback edited(string);
+    callback accepted();
+    callback cancel();
+    // fills the box with the field's value and takes the keyboard
+    public function start(text: string) {
+        input.text = text;
+        input.select-all();
+        input.focus();
+    }
+    background: white;
+    border-width: 1px;
+    border-color: #2F80ED;
+    FocusScope {
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            x: 2px;
+            y: root.multiline ? 1px : (parent.height - self.height) / 2;
+            width: parent.width - 4px;
+            height: root.multiline ? parent.height - 2px : self.preferred-height;
+            single-line: !root.multiline;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            font-size: root.font-size;
+            color: black;
+            accessible-label: @tr("Form field");
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+// The options of a combo box or list, under the field; a click picks one.
+export component FieldOptions inherits Rectangle {
+    in property <[string]> options;
+    callback choose(int);
+    // long lists (a country combo) scroll inside a capped box
+    height: min(col.preferred-height, 260px);
+    background: Palette.background;
+    border-width: 1px;
+    border-color: Palette.border;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000033;
+    // clicks in the gaps must not reach the page below
+    TouchArea { }
+    sc := ScrollView {
+        col := VerticalLayout {
+            width: sc.visible-width;
+            padding: 2px;
+            for o[i] in root.options: Rectangle {
+                height: 26px;
+                background: ta.has-hover ? Palette.accent-background.with-alpha(0.2) : transparent;
+                accessible-role: button;
+                accessible-label: o;
+                accessible-action-default => { root.choose(i); }
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: o;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ta := TouchArea { clicked => { root.choose(i); } }
+            }
+        }
+    }
+}

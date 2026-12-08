@@ -1,6 +1,6 @@
 import { Button, Palette, TextEdit } from "std-widgets.slint";
 
-component Chip inherits Rectangle {
+export component Chip inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> active;
@@ -65,7 +65,11 @@ export component AnnotPopover inherits Rectangle {
     in-out property <int> ink-color;
     in-out property <int> text-color;
     in-out property <int> stamp-index;
-    visible: root.tool == "highlight" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp";
+    // Fill & Sign: the next click or drag on a page places the signature
+    in property <bool> sign-armed;
+    callback sign-clicked();
+    callback change-signature();
+    visible: root.tool == "highlight" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp" || root.tool == "sign";
     width: body.preferred-width;
     height: body.preferred-height;
     border-radius: 8px;
@@ -116,6 +120,19 @@ export component AnnotPopover inherits Rectangle {
         if root.tool == "highlight": Swatches { selected <=> root.markup-color; }
         if root.tool == "pen" || (root.tool == "draw" && root.draw-shape != "textbox"): Swatches { selected <=> root.ink-color; }
         if root.tool == "draw" && root.draw-shape == "textbox": Swatches { selected <=> root.text-color; }
+        if root.tool == "sign": HorizontalLayout {
+            spacing: 2px;
+            Chip {
+                text: @tr("Signature");
+                icon: @image-url("icons/pen-line.svg");
+                active: root.sign-armed;
+                clicked => { root.sign-clicked(); }
+            }
+            Chip {
+                text: @tr("Change signature");
+                clicked => { root.change-signature(); }
+            }
+        }
         // Same order and colours as annot_tool::STAMPS.
         if root.tool == "stamp": VerticalLayout {
             spacing: 2px;
