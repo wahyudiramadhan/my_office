@@ -2,7 +2,7 @@
 use crate::{
     engine::pdfium,
     store::{lock, pdf_err, read_doc},
-    CoreError, DocId, DocInfo, DocStore, NewAnnot,
+    CoreError, DocId, DocInfo, DocStore, FieldValue, NewAnnot,
 };
 use pdfium_render::prelude::*;
 
@@ -21,6 +21,10 @@ pub enum EditOp {
     /// end of the page's /Annots: its index changes.
     SetAnnotText { page: u16, index: u32, text: String },
     DeleteAnnot { page: u16, index: u32 },
+    /// `index`: the widget's index in the page's /Annots (`FieldInfo.index`).
+    SetField { page: u16, index: u32, value: FieldValue },
+    /// Empties every field except read-only ones.
+    ClearForm,
 }
 
 type Snapshot = (u64, Vec<u8>);
@@ -119,6 +123,7 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16, src: &[u8], pw: Option<&
             }
             doc.pages_mut().copy_page_range_from_document(&src, 0..=n - 1, at).map_err(corrupt)?;
         }
+        op @ (EditOp::SetField { .. } | EditOp::ClearForm) => crate::form::apply(doc, op, src, pw)?,
         op => crate::annot::apply(doc, op, count, src, pw)?,
     }
     Ok(())
