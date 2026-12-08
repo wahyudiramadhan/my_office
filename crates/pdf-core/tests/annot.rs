@@ -1,6 +1,6 @@
 mod common;
 use common::{fixture, store};
-use pdf_core::{AnnotInfo, AnnotKind, CoreError, DocId, DocStore, EditOp, MarkupStyle, NewAnnot, RectPt, Rotation};
+use pdf_core::{SignatureArt, AnnotInfo, AnnotKind, CoreError, DocId, DocStore, EditOp, MarkupStyle, NewAnnot, RectPt, Rotation};
 
 const WHEN: i64 = 1_796_634_000_000; // 2026-12-07 09:00 UTC
 const RED: [u8; 3] = [255, 0, 0];
@@ -224,4 +224,36 @@ fn rename_keeps_doc_and_changes_path() {
     s.rename(id, "baru.pdf").unwrap();
     let info = s.info(id).unwrap();
     assert_eq!((info.path.to_str(), info.page_count), (Some("baru.pdf"), 3));
+}
+
+#[test]
+fn signature_strokes_and_typed_round_trip() {
+    let (mut s, id) = open("hello-3p.pdf");
+    let (r1, r2) = (rect(100.0, 300.0, 160.0, 60.0), rect(300.0, 300.0, 160.0, 40.0));
+    let strokes = SignatureArt::Strokes(vec![vec![(0.0, 0.8), (0.5, 0.1), (1.0, 0.7)], vec![(0.1, 0.9), (0.9, 0.9)]]);
+    add(&mut s, id, 0, NewAnnot::Signature { rect: r1, art: strokes }).unwrap();
+    add(&mut s, id, 0, NewAnnot::Signature { rect: r2, art: SignatureArt::Typed("Budi Santoso".into()) }).unwrap();
+    let list = s.annotations(id).unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    for (a, r) in list.iter().zip([r1, r2]) {
+        assert_eq!(a.kind, AnnotKind::Signature);
+        assert!(near(a.rect, r), "{:?} vs {r:?}", a.rect);
+        assert!(inked(&s, id, 0, a.rect), "{a:?}: not drawn");
+    }
+    assert!(has_ap(s.bytes(id).unwrap(), 0));
+    let mut t = store();
+    let id2 = t.open_bytes("s.pdf", s.bytes(id).unwrap().to_vec(), None).unwrap().id;
+    let list = t.annotations(id2).unwrap();
+    assert_eq!(list.iter().filter(|a| a.kind == AnnotKind::Signature).count(), 2);
+    assert!(list.iter().all(|a| inked(&t, id2, 0, a.rect)));
+}
+
+#[test]
+fn rejects_empty_signature() {
+    let (mut s, id) = open("hello-3p.pdf");
+    let r = rect(100.0, 300.0, 160.0, 60.0);
+    for art in [SignatureArt::Strokes(vec![]), SignatureArt::Typed("  ".into())] {
+        let e = add(&mut s, id, 0, NewAnnot::Signature { rect: r, art }).unwrap_err();
+        assert!(matches!(e, CoreError::InvalidEdit(_)), "{e:?}");
+    }
 }

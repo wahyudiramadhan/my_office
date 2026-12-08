@@ -455,6 +455,7 @@ fn set_annot_rows(ui: &MainWindow, st: &AppState) {
                 AnnotKind::Square => ("square", "Rectangle"),
                 AnnotKind::FreeText => ("type", "Text box"),
                 AnnotKind::Stamp => ("stamp", "Stamp"),
+                AnnotKind::Signature => ("stamp", "Signature"),
                 AnnotKind::Other => ("file-text", "Annotation"),
             };
             AnnotRow {

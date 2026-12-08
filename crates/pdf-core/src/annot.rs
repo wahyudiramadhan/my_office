@@ -29,8 +29,20 @@ pub enum AnnotKind {
     Square,
     FreeText,
     Stamp,
+    /// A Stamp whose /Contents is "Signature".
+    Signature,
     Other,
 }
+
+/// A signature's artwork. Stroke points are normalised (0..=1) within the signature box, top-left origin.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SignatureArt {
+    Strokes(Vec<Vec<(f32, f32)>>),
+    Typed(String),
+}
+
+const SIGNATURE: &str = "Signature";
+const INK_BLUE: PdfColor = PdfColor::new(0x1B, 0x3A, 0x8C, 255);
 
 pub enum NewAnnot {
     Note { at: (f32, f32), text: String, color: Rgb },
@@ -39,6 +51,7 @@ pub enum NewAnnot {
     Square { rect: RectPt, color: Rgb },
     FreeText { rect: RectPt, text: String, color: Rgb },
     Stamp { at: (f32, f32), label: String, color: Rgb },
+    Signature { rect: RectPt, art: SignatureArt },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +249,49 @@ fn add(doc: &mut PdfDocument, page: u16, annot: NewAnnot, author: &str, when: Da
                 _ => meta(&mut p.annotations_mut().create_square_annotation().map_err(err)?, b, author, when, color)?,
             }
         }
+        NewAnnot::Signature { rect, art } => {
+            let r = clamp(&p, rect);
+            let empty = match &art {
+                SignatureArt::Strokes(v) => v.iter().all(|s| s.len() < 2),
+                SignatureArt::Typed(t) => t.trim().is_empty(),
+            };
+            if empty || r.w < 4.0 || r.h < 4.0 {
+                return Err(invalid("empty signature"));
+            }
+            let b = pt_rect(&p, r)?;
+            let mut paths = vec![];
+            if let SignatureArt::Strokes(strokes) = &art {
+                for st in strokes.iter().filter(|s| s.len() >= 2) {
+                    let at = |&(x, y): &(f32, f32)| pt_xy(&p, r.x + x.clamp(0.0, 1.0) * r.w, r.y + y.clamp(0.0, 1.0) * r.h);
+                    let (x, y) = at(&st[0])?;
+                    let mut path = PdfPagePathObject::new(doc, x, y, Some(INK_BLUE), Some(PdfPoints::new(1.5)), None).map_err(err)?;
+                    for q in &st[1..] {
+                        let (x, y) = at(q)?;
+                        path.line_to(x, y).map_err(err)?;
+                    }
+                    paths.push(path);
+                }
+            }
+            let ti = doc.fonts_mut().times_italic();
+            let mut a = p.annotations_mut().create_stamp_annotation().map_err(err)?;
+            a.set_contents(SIGNATURE).map_err(err)?;
+            meta(&mut a, b, author, when, [0x1B, 0x3A, 0x8C])?;
+            for path in paths {
+                a.objects_mut().add_path_object(path).map_err(err)?;
+            }
+            if let SignatureArt::Typed(t) = &art {
+                let mut o = a.objects_mut().create_text_object(b.left(), b.bottom(), t.trim(), ti, b.height() * 0.6).map_err(err)?;
+                let w = o.bounds().map_err(err)?.width();
+                if w > b.width() {
+                    let k = b.width().value / w.value;
+                    o.scale(k, k).map_err(err)?;
+                }
+                let ob = o.bounds().map_err(err)?;
+                let dx = (b.left() + b.width() / 2.0) - (ob.left() + ob.width() / 2.0);
+                let dy = (b.bottom() + b.height() / 2.0) - (ob.bottom() + ob.height() / 2.0);
+                o.translate(dx, dy).map_err(err)?;
+            }
+        }
         NewAnnot::Stamp { at, label, color } => {
             let b = user(RectPt { x: at.0 - 75.0, y: at.1 - 20.0, w: 150.0, h: 40.0 })?;
             let c = PdfColor::new(color[0], color[1], color[2], 255);
@@ -331,6 +387,7 @@ impl DocStore {
                     T::Ink => AnnotKind::Ink,
                     T::Square => AnnotKind::Square,
                     T::FreeText => AnnotKind::FreeText,
+                    T::Stamp if a.contents().as_deref() == Some(SIGNATURE) => AnnotKind::Signature,
                     T::Stamp => AnnotKind::Stamp,
                     _ => AnnotKind::Other,
                 };

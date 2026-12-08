@@ -7,7 +7,7 @@ mod render;
 mod store;
 mod text;
 
-pub use annot::{AnnotInfo, AnnotKind, MarkupStyle, NewAnnot, Rgb};
+pub use annot::{AnnotInfo, AnnotKind, MarkupStyle, NewAnnot, Rgb, SignatureArt};
 pub use edit::EditOp;
 pub use engine::{init, platform_dir};
 pub use error::CoreError;
