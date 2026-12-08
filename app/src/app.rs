@@ -1,6 +1,6 @@
 use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
-    form_tool::{click, field_at, on_switch, Click, Editing},
+    form_tool::{click, field_at, on_switch, Click, Editing, FieldQueue},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -109,6 +109,8 @@ pub struct AppState {
     fields_hidden: HashSet<DocId>,
     /// Field open on the page: its document, the field, and the text being typed (None: its option list).
     field_open: Option<(DocId, FieldInfo, Option<Editing>)>,
+    /// Field edits waiting for the document's edit in flight (typed text must not be lost to "Please wait…").
+    field_queue: FieldQueue,
     /// Bumped when search hits or the selection change; part of `hl_sig`.
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
@@ -196,6 +198,7 @@ impl AppState {
             fields: HashMap::new(),
             fields_hidden: HashSet::new(),
             field_open: None,
+            field_queue: FieldQueue::default(),
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
@@ -461,6 +464,7 @@ pub fn forget_doc(st: &mut AppState, id: DocId, closed: bool) {
         st.fields.remove(&id);
         st.fields_hidden.remove(&id);
         st.field_open.take_if(|o| o.0 == id);
+        st.field_queue.clear(id);
     }
     // a closed document's editor adds nothing on OK; after an edit only an index-based one is stale
     if st.annot_pending.as_ref().is_some_and(|p| p.0 == id && (closed || !p.2.survives_edit())) {
@@ -963,6 +967,13 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
             }
             Response::Edited(id, res, (dirty, ..)) => {
                 s.pending_edit.remove(&id);
+                // queued field edits go one at a time, each after the previous answer (even a failed one)
+                if let Some(op) = s.field_queue.next(id) {
+                    if let Some(w) = &s.worker {
+                        w.send(Request::Edit(id, op));
+                        s.pending_edit.insert(id);
+                    }
+                }
                 let info = match res {
                     Ok(Some(info)) => info,
                     Ok(None) => return, // nothing to undo/redo
@@ -1440,7 +1451,20 @@ fn commit_field(ui: &MainWindow, st: &RefCell<AppState>) {
     let Some((doc, f, editing)) = st.borrow_mut().field_open.take() else { return };
     ui.set_field_mode(0);
     if let Some(value) = on_switch(editing) {
-        edit_annot(ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value });
+        edit_field(ui, st, doc, &f, value);
+    }
+}
+
+/// Sends a field edit, or queues it behind the document's edit in flight (sent when that one is answered).
+fn edit_field(ui: &MainWindow, st: &RefCell<AppState>, doc: DocId, f: &FieldInfo, value: pdf_core::FieldValue) {
+    let op = EditOp::SetField { page: f.page, index: f.index, value };
+    let now = {
+        let s = &mut *st.borrow_mut();
+        let busy = s.pending_edit.contains(&doc);
+        s.field_queue.push(doc, op, busy)
+    };
+    if let Some(op) = now {
+        edit_annot(ui, st, doc, op);
     }
 }
 
@@ -1451,7 +1475,7 @@ fn open_field(ui: &MainWindow, st: &Rc<RefCell<AppState>>, doc: DocId, k: usize)
     match click(&f) {
         Click::ReadOnly => ui.invoke_show_toast("This field is read-only".into()),
         Click::Ignore => {}
-        Click::Set(value) => edit_annot(ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value }),
+        Click::Set(value) => edit_field(ui, st, doc, &f, value),
         Click::Type => {
             let value = f.value.clone();
             st.borrow_mut().field_open = Some((doc, f, Some(Editing { field: k, original: value.clone(), text: value.clone() })));
@@ -1969,7 +1993,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let Some((doc, f, _)) = st.borrow_mut().field_open.take() else { return };
         ui.set_field_mode(0);
         if let Some(o) = f.options.get(i as usize).filter(|o| **o != f.value) {
-            edit_annot(&ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value: pdf_core::FieldValue::Choice(o.clone()) });
+            edit_field(&ui, st, doc, &f, pdf_core::FieldValue::Choice(o.clone()));
         }
     });
     on!(on_open_field, |ui, st, page, index| {
