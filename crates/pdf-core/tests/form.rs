@@ -558,3 +558,12 @@ fn radio_selects_only_the_chosen_button_unless_in_unison() {
         assert_eq!(got, want, "Ff {ff}");
     }
 }
+
+#[test]
+fn radio_buttons_have_export_names() {
+    let (s, id) = open("form.pdf", None);
+    let f = s.fields(id).unwrap();
+    let names: Vec<_> = f.iter().filter(|x| x.kind == FieldKind::Radio).map(|x| x.export.as_str()).collect();
+    assert_eq!(names, ["S", "M", "L"]);
+    assert!(f.iter().filter(|x| x.kind != FieldKind::Radio).all(|x| x.export.is_empty()));
+}

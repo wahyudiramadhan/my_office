@@ -33,6 +33,8 @@ pub struct FieldInfo {
     pub kind: FieldKind,
     pub rect: RectPt,
     pub value: String,
+    /// A radio button's on-state name ("M" for button M of group `size`); empty for other kinds.
+    pub export: String,
     pub checked: bool,
     pub options: Vec<String>,
     pub read_only: bool,
@@ -57,6 +59,7 @@ fn invalid(m: &str) -> CoreError {
 /// Every widget of `doc`, by page then index; label = name. Caller holds `lock()`.
 fn list(doc: &PdfDocument) -> Result<Vec<FieldInfo>, CoreError> {
     let mut out = vec![];
+    let mut names: Option<std::collections::HashMap<(u16, u32), String>> = None;
     for (pi, p) in doc.pages().iter().enumerate() {
         for (i, a) in p.annotations().iter().enumerate() {
             let Some(f) = a.as_form_field() else { continue };
@@ -92,6 +95,14 @@ fn list(doc: &PdfDocument) -> Result<Vec<FieldInfo>, CoreError> {
                 (FieldKind::Other, None, false, vec![])
             };
             let name = f.name().unwrap_or_default();
+            let mut export = String::new();
+            if f.as_radio_button_field().is_some() {
+                if names.is_none() {
+                    // PDFium has no public export-name getter: read the /AP /N keys from a re-save, once per listing
+                    names = Some(radio_names(doc));
+                }
+                export = names.as_ref().and_then(|n| n.get(&(pi as u16, i as u32))).cloned().unwrap_or_default();
+            }
             out.push(FieldInfo {
                 page: pi as u16,
                 index: i as u32,
@@ -100,6 +111,7 @@ fn list(doc: &PdfDocument) -> Result<Vec<FieldInfo>, CoreError> {
                 kind,
                 rect: rect_pt(&p, a.bounds().map_err(err)?)?,
                 value: value.unwrap_or_default(),
+                export,
                 checked,
                 options,
                 read_only: f.is_read_only(),
@@ -107,6 +119,21 @@ fn list(doc: &PdfDocument) -> Result<Vec<FieldInfo>, CoreError> {
         }
     }
     Ok(out)
+}
+
+/// On-state name of each radio button widget, by (page, /Annots index).
+fn radio_names(doc: &PdfDocument) -> std::collections::HashMap<(u16, u32), String> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(d) = doc.save_to_bytes().map_err(|_| ()).and_then(|b| load(&b, None, false).map_err(|_| ())) else { return out };
+    for (pi, page) in annots(&d).iter().enumerate() {
+        for (i, w) in page.iter().enumerate() {
+            let Some(w) = w else { continue };
+            if let [n] = on_states(&d, *w).as_slice() {
+                out.insert((pi as u16, i as u32), String::from_utf8_lossy(n).into_owned());
+            }
+        }
+    }
+    out
 }
 
 /// `strict`: fail instead of skipping malformed objects or rebuilding the xref (needed before rewriting the file).

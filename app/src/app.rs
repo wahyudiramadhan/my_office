@@ -1,6 +1,6 @@
 use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
-    form_tool::{can_clear, click, field_at, on_switch, panel_rows, Click, Editing, FieldQueue},
+    form_tool::{can_clear, click, field_at, on_switch, panel_rows, row_opens_editor, Click, Editing, FieldQueue},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -101,6 +101,8 @@ pub struct AppState {
     annot_pending: Option<(DocId, u16, Pending)>,
     /// Annotation picked in the Comments panel or with Select: (doc, page, /Annots index).
     annot_sel: Option<(DocId, u16, u32)>,
+    /// The field last picked in the Form panel (doc, page, widget index), drawn until the next one or an edit.
+    field_mark: Option<(DocId, u16, u32)>,
     /// Select pressed on an annotation over text: selected on release unless the pointer dragged (from this px).
     annot_click: Option<(AnnotRef, (f32, f32))>,
     /// Form fields per open document, as the worker last listed them (kept through an edit until listed again).
@@ -194,6 +196,7 @@ impl AppState {
             stroke: None,
             annot_pending: None,
             annot_sel: None,
+            field_mark: None,
             annot_click: None,
             fields: HashMap::new(),
             fields_hidden: HashSet::new(),
@@ -371,6 +374,11 @@ fn highlights(st: &AppState, l: &Layout, vis: &[u16], zoom: f32) -> Vec<Highligh
     if !st.fields_hidden.contains(&doc) {
         for f in st.fields.get(&doc).into_iter().flatten().filter(|f| vis.contains(&f.page)) {
             push(f.page, f.rect, 4);
+        }
+    }
+    if let Some((_, page, index)) = st.field_mark.filter(|m| m.0 == doc && vis.contains(&m.1)) {
+        if let Some(f) = st.fields.get(&doc).into_iter().flatten().find(|f| f.page == page && f.index == index) {
+            push(page, f.rect, 1);
         }
     }
     if let (Some(res), true) = (&st.search.result, st.search_doc == Some(doc)) {
@@ -944,6 +952,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
             Response::Fields(id, res) => match res {
                 Ok(f) if s.tabs.tabs.iter().any(|t| t.doc.id == id) => {
                     s.fields.insert(id, f);
+                    s.field_mark = None;
                     s.hl_gen += 1;
                     set_form_rows(ui, &s);
                 }
@@ -2031,7 +2040,25 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_form_activate, |ui, st, page, index| {
         goto_page(&ui, st, page as i64);
-        ui.invoke_open_field(page, index);
+        let found = {
+            let s = st.borrow();
+            s.tabs.active.and_then(|d| {
+                let k = s.fields.get(&d)?.iter().position(|f| f.page as i32 == page && f.index as i32 == index)?;
+                Some((d, k, row_opens_editor(&s.fields[&d][k])))
+            })
+        };
+        let Some((doc, k, opens)) = found else { return };
+        commit_field(&ui, st);
+        {
+            let mut s = st.borrow_mut();
+            s.field_mark = Some((doc, page as u16, index as u32));
+            s.hl_gen += 1;
+        }
+        if opens {
+            open_field(&ui, st, doc, k);
+        } else {
+            refresh(&ui, st);
+        }
     });
     on!(on_form_clear, |ui, st| {
         let Some(doc) = st.borrow().tabs.active else { return };

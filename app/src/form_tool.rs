@@ -76,10 +76,19 @@ pub fn panel_rows(fields: &[FieldInfo]) -> Vec<PanelRow> {
             FieldKind::Combo | FieldKind::List => ("chevron-down", f.value.clone()),
             FieldKind::Other => ("text-cursor-input", String::new()),
         };
-        let label = if f.label.is_empty() { f.name.clone() } else { f.label.clone() };
+        let mut label = if f.label.is_empty() { f.name.clone() } else { f.label.clone() };
+        if f.kind == FieldKind::Radio && !f.export.is_empty() {
+            label = format!("{label}: {}", f.export);
+        }
         rows.push(PanelRow { header: false, page: f.page, index: f.index, icon, label, value, locked: f.read_only });
     }
     rows
+}
+
+/// What clicking a Form panel row does: always jump to the field; only text and choice fields also open an editor.
+/// Checkboxes and radios are never changed from the panel (looking is not changing).
+pub fn row_opens_editor(f: &FieldInfo) -> bool {
+    !f.read_only && matches!(f.kind, FieldKind::Text { .. } | FieldKind::Combo | FieldKind::List)
 }
 
 /// Whether "Clear form" would change something (the same test `EditOp::ClearForm` applies).
@@ -127,6 +136,7 @@ mod tests {
             kind,
             rect: RectPt { x, y, w, h },
             value: String::new(),
+            export: String::new(),
             checked: false,
             options: Vec::new(),
             read_only: false,
@@ -172,14 +182,34 @@ mod tests {
         let mut c = field(1, 0.0, 0.0, 9.0, 9.0, FieldKind::Combo);
         c.label = String::new();
         c.name = "country".into();
-        let f = [a, b, c];
+        let mut d = field(1, 0.0, 0.0, 9.0, 9.0, FieldKind::Radio);
+        d.name = "size".into();
+        d.label = "size".into();
+        d.export = "M".into();
+        let f = [a, b, c, d];
         let rows = panel_rows(&f);
         let shape: Vec<_> = rows.iter().map(|r| (r.header, r.page, r.label.as_str(), r.value.as_str(), r.locked)).collect();
         assert_eq!(
             shape,
-            [(true, 0, "", "", false), (false, 0, "f", "✓", false), (false, 0, "f", "Budi", true), (true, 1, "", "", false), (false, 1, "country", "", false)]
+            [(true, 0, "", "", false), (false, 0, "f", "✓", false), (false, 0, "f", "Budi", true), (true, 1, "", "", false), (false, 1, "country", "", false), (false, 1, "size: M", "", false)]
         );
         assert!(panel_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn panel_click_never_opens_checkbox_or_radio() {
+        let mut f = field(0, 0.0, 0.0, 9.0, 9.0, FieldKind::Checkbox);
+        assert!(!row_opens_editor(&f));
+        f.kind = FieldKind::Radio;
+        assert!(!row_opens_editor(&f));
+        f.kind = FieldKind::Other;
+        assert!(!row_opens_editor(&f));
+        for k in [FieldKind::Text { multiline: false }, FieldKind::Combo, FieldKind::List] {
+            f.kind = k;
+            assert!(row_opens_editor(&f));
+        }
+        f.read_only = true; // jump only; no "read-only" toast just for looking
+        assert!(!row_opens_editor(&f));
     }
 
     #[test]
