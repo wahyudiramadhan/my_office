@@ -1,6 +1,6 @@
 use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
-    form_tool::{click, field_at, on_switch, Click, Editing, FieldQueue},
+    form_tool::{can_clear, click, field_at, on_switch, panel_rows, Click, Editing, FieldQueue},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -15,7 +15,7 @@ use crate::{
     tabs::{Tab, TabAction, Tabs},
     worker::{Request, Response, Worker},
     sidebar::{flatten_outline, toggle_row},
-    AnnotRow, GridItem, HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
+    AnnotRow, FormRow, GridItem, HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
 use pdf_core::{AnnotInfo, AnnotKind, DocId, DocInfo, EditOp, FieldInfo, FieldKind, MarkupStyle, NewAnnot, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
@@ -522,6 +522,25 @@ fn set_annot_rows(ui: &MainWindow, st: &AppState) {
     ui.set_annot_rows(ModelRc::new(VecModel::from(items)));
 }
 
+/// Form panel rows for the active document.
+fn set_form_rows(ui: &MainWindow, st: &AppState) {
+    let fields = st.tabs.active_tab().and_then(|t| st.fields.get(&t.doc.id)).map_or(&[][..], |v| v.as_slice());
+    let items: Vec<FormRow> = panel_rows(fields)
+        .into_iter()
+        .map(|r| FormRow {
+            header: r.header,
+            page: r.page as i32,
+            index: r.index as i32,
+            icon: if r.header { Image::default() } else { crate::icons::get(r.icon) },
+            label: r.label.into(),
+            value: r.value.into(),
+            locked: r.locked,
+        })
+        .collect();
+    ui.set_form_rows(ModelRc::new(VecModel::from(items)));
+    ui.set_can_clear_form(can_clear(fields));
+}
+
 /// Selects an annotation of the active document (or none) and shows it in the panel and on the page.
 fn select_annot(ui: &MainWindow, st: &Rc<RefCell<AppState>>, sel: Option<(DocId, u16, u32)>) {
     {
@@ -634,6 +653,7 @@ fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
     }
     refresh_tabs(ui, &st.borrow());
     set_annot_rows(ui, &st.borrow());
+    set_form_rows(ui, &st.borrow());
     refresh(ui, st);
 }
 
@@ -925,6 +945,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 Ok(f) if s.tabs.tabs.iter().any(|t| t.doc.id == id) => {
                     s.fields.insert(id, f);
                     s.hl_gen += 1;
+                    set_form_rows(ui, &s);
                 }
                 Ok(_) => return, // closed meanwhile
                 Err(e) => {
@@ -2006,6 +2027,22 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         };
         if let Some((doc, k)) = found {
             open_field(&ui, st, doc, k);
+        }
+    });
+    on!(on_form_activate, |ui, st, page, index| {
+        goto_page(&ui, st, page as i64);
+        ui.invoke_open_field(page, index);
+    });
+    on!(on_form_clear, |ui, st| {
+        let Some(doc) = st.borrow().tabs.active else { return };
+        commit_field(&ui, st);
+        let now = {
+            let s = &mut *st.borrow_mut();
+            let busy = s.pending_edit.contains(&doc);
+            s.field_queue.push(doc, EditOp::ClearForm, busy)
+        };
+        if let Some(op) = now {
+            edit_annot(&ui, st, doc, op);
         }
     });
     on!(on_fields_banner_closed, |ui, st| {

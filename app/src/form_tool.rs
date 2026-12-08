@@ -49,6 +49,44 @@ pub fn click(f: &FieldInfo) -> Click {
     }
 }
 
+/// A row of the Form panel: a "Page N" header or one field.
+pub struct PanelRow {
+    pub header: bool,
+    pub page: u16,
+    pub index: u32,
+    pub icon: &'static str,
+    pub label: String,
+    pub value: String,
+    pub locked: bool,
+}
+
+/// Form panel rows: fields (already in page order) grouped under a header per page.
+pub fn panel_rows(fields: &[FieldInfo]) -> Vec<PanelRow> {
+    let mut rows = Vec::new();
+    let mut last = None;
+    for f in fields {
+        if last != Some(f.page) {
+            last = Some(f.page);
+            rows.push(PanelRow { header: true, page: f.page, index: 0, icon: "", label: String::new(), value: String::new(), locked: false });
+        }
+        let (icon, value) = match f.kind {
+            FieldKind::Text { .. } => ("type", f.value.clone()),
+            FieldKind::Checkbox => ("square", if f.checked { "✓".into() } else { String::new() }),
+            FieldKind::Radio => ("circle", if f.checked { "✓".into() } else { String::new() }),
+            FieldKind::Combo | FieldKind::List => ("chevron-down", f.value.clone()),
+            FieldKind::Other => ("text-cursor-input", String::new()),
+        };
+        let label = if f.label.is_empty() { f.name.clone() } else { f.label.clone() };
+        rows.push(PanelRow { header: false, page: f.page, index: f.index, icon, label, value, locked: f.read_only });
+    }
+    rows
+}
+
+/// Whether "Clear form" would change something (the same test `EditOp::ClearForm` applies).
+pub fn can_clear(fields: &[FieldInfo]) -> bool {
+    fields.iter().any(|f| !f.read_only && f.kind != FieldKind::Other && (f.checked || !f.value.is_empty()))
+}
+
 /// Field edits waiting per document while another edit of it is in flight, sent one per `Edited`, in order.
 #[derive(Default)]
 pub struct FieldQueue(HashMap<DocId, VecDeque<EditOp>>);
@@ -121,6 +159,40 @@ mod tests {
         let mut editing = open("Budi");
         drop(editing.take());
         assert!(on_switch(editing).is_none());
+    }
+
+    #[test]
+    fn panel_rows_group_by_page_and_show_values() {
+        let mut a = field(0, 0.0, 0.0, 9.0, 9.0, FieldKind::Checkbox);
+        a.checked = true;
+        let mut b = field(0, 0.0, 0.0, 9.0, 9.0, FieldKind::Text { multiline: false });
+        b.index = 1;
+        b.value = "Budi".into();
+        b.read_only = true;
+        let mut c = field(1, 0.0, 0.0, 9.0, 9.0, FieldKind::Combo);
+        c.label = String::new();
+        c.name = "country".into();
+        let f = [a, b, c];
+        let rows = panel_rows(&f);
+        let shape: Vec<_> = rows.iter().map(|r| (r.header, r.page, r.label.as_str(), r.value.as_str(), r.locked)).collect();
+        assert_eq!(
+            shape,
+            [(true, 0, "", "", false), (false, 0, "f", "✓", false), (false, 0, "f", "Budi", true), (true, 1, "", "", false), (false, 1, "country", "", false)]
+        );
+        assert!(panel_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn can_clear_needs_an_editable_filled_field() {
+        let mut f = field(0, 0.0, 0.0, 9.0, 9.0, FieldKind::Text { multiline: false });
+        assert!(!can_clear(&[f.clone()])); // empty
+        f.value = "x".into();
+        assert!(can_clear(&[f.clone()]));
+        f.read_only = true;
+        assert!(!can_clear(&[f.clone()])); // locked
+        f.read_only = false;
+        f.kind = FieldKind::Other;
+        assert!(!can_clear(&[f]));
     }
 
     #[test]
