@@ -65,6 +65,7 @@ pub enum Action {
     AddStamp,
     Author,
     Combine,
+    Protect,
 }
 
 pub struct Command {
@@ -217,6 +218,7 @@ pub fn action(id: &str) -> Option<Action> {
         "tool.stamp" => AddStamp,
         "app.author" => Author,
         "tool.combine" => Combine,
+        "tool.protect" => Protect,
         _ => return None,
     })
 }
@@ -306,7 +308,7 @@ mod tests {
             "page.rotate-cw", "page.rotate-ccw", "page.delete", "page.insert", "page.extract",
             "page.split", "file.save", "file.save-as", "edit.undo", "edit.redo",
             "annot.comment", "annot.highlight", "annot.pen", "annot.draw", "tool.comments",
-            "tool.stamp", "app.author", "tool.combine",
+            "tool.stamp", "app.author", "tool.combine", "tool.protect",
         ];
         for c in all() {
             assert_eq!(action(c.id).is_some(), active.contains(&c.id), "{}", c.id);

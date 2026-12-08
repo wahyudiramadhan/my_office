@@ -34,6 +34,8 @@ pub enum Request {
     Export { id: DocId, pages: Vec<u16>, split: bool, dir_or_path: PathBuf },
     /// (file name, bytes) in order; answered with `Combined` (a new unsaved document).
     Combine(Vec<(String, Vec<u8>)>),
+    /// A password-locked copy written to `out` (web: downloaded as `out`'s file name). No Debug: holds the password.
+    Protect { id: DocId, password: String, allow_print: bool, allow_copy: bool, out: PathBuf },
 }
 
 /// (dirty, can_undo, can_redo) after the request.
@@ -53,6 +55,8 @@ pub enum Response {
     /// Number of files written; the bool is "source had a password" (the output has none).
     Exported(Result<usize, String>, bool),
     Combined(Result<DocInfo, CoreError>),
+    /// The written file's name.
+    Protected(Result<String, String>),
 }
 
 fn flags(store: &DocStore, id: DocId) -> EditFlags {
@@ -94,6 +98,24 @@ fn export(store: &DocStore, id: DocId, pages: &[u16], split: bool, out: &std::pa
             .map_err(|e| format!("wrote {i} of {}: {e}", parts.len()))?;
     }
     Ok(parts.len())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn protect(store: &DocStore, id: DocId, password: &str, print: bool, copy: bool, out: &std::path::Path) -> Result<String, String> {
+    if store.is_path_open(out) {
+        return Err("That file is open in a tab — close it first".into());
+    }
+    let bytes = store.protect(id, Some(password), print, copy).map_err(|e| e.to_string())?;
+    crate::save::atomic_write(out, &bytes).map_err(|e| e.to_string())?;
+    Ok(out.file_name().map_or_else(|| out.display().to_string(), |n| n.to_string_lossy().into_owned()))
+}
+
+/// Web: downloads the copy as `out`'s file name; not added to Recent.
+#[cfg(target_arch = "wasm32")]
+fn protect(store: &DocStore, id: DocId, password: &str, print: bool, copy: bool, out: &std::path::Path) -> Result<String, String> {
+    let name = out.file_name().map_or("Document (protected).pdf".into(), |n| n.to_string_lossy().into_owned());
+    crate::web::download(&name, &store.protect(id, Some(password), print, copy).map_err(|e| e.to_string())?);
+    Ok(name)
 }
 
 /// Web: Save downloads the file and replaces its Recent entry; the name is `path`'s file name.
@@ -200,6 +222,9 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
             Response::Exported(export(store, id, &pages, split, &dir_or_path), store.has_password(id))
         }
         Request::Combine(files) => Response::Combined(store.combine("Combined.pdf", files)),
+        Request::Protect { id, password, allow_print, allow_copy, out } => {
+            Response::Protected(protect(store, id, &password, allow_print, allow_copy, &out))
+        }
     })
 }
 
@@ -223,6 +248,7 @@ fn panicked(r: &Request) -> Option<Response> {
         }
         Request::Export { .. } => Response::Exported(Err(e().to_string()), false),
         Request::Combine(_) => Response::Combined(Err(e())),
+        Request::Protect { .. } => Response::Protected(Err(e().to_string())),
     })
 }
 

@@ -8,6 +8,7 @@ pub mod layout;
 pub mod open_flow;
 pub mod organize;
 pub mod page_cache;
+pub mod protect_tool;
 pub mod recent;
 pub mod save;
 #[cfg(target_arch = "wasm32")]

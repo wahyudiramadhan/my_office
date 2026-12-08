@@ -15,6 +15,7 @@ import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
 import { AnnotEditorBody, AnnotPopover } from "annotpop.slint";
 import { CombineBody } from "combine.slint";
+import { ProtectBody } from "protect.slint";
 
 export { AnnotRow, CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -580,6 +581,28 @@ export component MainWindow inherits Window {
             remove(i) => { root.combine-remove(i); }
             run => { root.combine-run(); }
             cancel => { root.combine-cancel(); }
+        }
+    }
+
+    callback protect-run(string /* password */, bool /* print */, bool /* copy */);
+    public function open-protect() {
+        protect.show();
+    }
+    public function close-protect() {
+        protect.close();
+        root.refocus();
+    }
+    // the body is rebuilt on each show(), so the fields start empty
+    protect := PopupWindow {
+        width: 360px;
+        height: protect-body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: topbar.height + 80px;
+        close-policy: no-auto-close;
+        protect-body := ProtectBody {
+            width: parent.width;
+            run(pw, print, copy) => { root.protect-run(pw, print, copy); }
+            cancel => { root.close-protect(); }
         }
     }
 

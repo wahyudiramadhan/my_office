@@ -47,6 +47,12 @@ pub fn extract_name(doc: &Path) -> String {
     format!("{stem} (pages).pdf")
 }
 
+/// Default Protect file name: `<name> (protected).pdf`.
+pub fn protected_name(doc: &Path) -> String {
+    let stem = doc.file_stem().map_or("Document".into(), |s| s.to_string_lossy());
+    format!("{stem} (protected).pdf")
+}
+
 /// Writes `<dir>/<base>.pdf`, or `<base> 2.pdf`, `<base> 3.pdf`… if taken. Never replaces a file.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_new(dir: &Path, base: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
@@ -68,7 +74,7 @@ pub fn write_new(dir: &Path, base: &str, bytes: &[u8]) -> std::io::Result<std::p
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write, extract_name, pdf_file_name, write_new};
+    use super::{atomic_write, extract_name, pdf_file_name, protected_name, write_new};
     use std::path::PathBuf;
 
     fn scratch() -> PathBuf {
@@ -145,6 +151,12 @@ mod tests {
     fn extract_name_uses_stem() {
         assert_eq!(extract_name(std::path::Path::new("/x/Report.pdf")), "Report (pages).pdf");
         assert_eq!(extract_name(std::path::Path::new("")), "Document (pages).pdf");
+    }
+
+    #[test]
+    fn protected_name_uses_stem() {
+        assert_eq!(protected_name(std::path::Path::new("/x/Report.pdf")), "Report (protected).pdf");
+        assert_eq!(protected_name(std::path::Path::new("")), "Document (protected).pdf");
     }
 
     #[cfg(unix)]
