@@ -1,0 +1,37 @@
+{
+  // Needs the CodeLLDB extension (vadimcn.vscode-lldb). PDFium is found via vendor/pdfium by default.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run My Office",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "-p", "my-office", "--bin", "my-office"] },
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Run My Office (sample PDF)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "-p", "my-office", "--bin", "my-office"] },
+      "args": ["${workspaceFolder}/crates/pdf-core/tests/fixtures/hello-3p.pdf"],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Run My Office (pick PDF)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "-p", "my-office", "--bin", "my-office"] },
+      "args": ["${input:pdfPath}"],
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "pdfPath",
+      "type": "promptString",
+      "description": "Path to a PDF file",
+      "default": "${workspaceFolder}/crates/pdf-core/tests/fixtures/hello-3p.pdf"
+    }
+  ]
+}
