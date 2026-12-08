@@ -105,3 +105,16 @@ pub fn protect(&self, id: DocId, password: Option<&str>, allow_print: bool, allo
 - `cargo test --workspace`, clippy desktop + `wasm32-unknown-unknown`.
 - Manual di build web (`trunk serve --release`): buka PDF → Protect a PDF → isi password → unduhan
   `<nama> (protected).pdf` → buka unduhan itu di aplikasi web: tanpa password gagal terbuka.
+
+## Hasil penerimaan (2026-12-08, build web `trunk serve --release`, port 8091)
+
+- Buka `hello-3p.pdf` → mode E-Sign → **Protect a PDF** aktif (bukan "Segera") → dialog muncul, fokus di Password.
+- Password `abc`, konfirmasi `abx` → teks merah "Passwords don't match", tombol Protect mati, Enter di konfirmasi tidak
+  mengunduh apa pun.
+- Konfirmasi dibetulkan → Enter → unduhan `hello-3p (protected).pdf` (berisi `/Encrypt`, V5/R6), toast
+  "Saved a password-protected copy: hello-3p (protected).pdf". Tab asli tidak dirty. `getrandom` jalan di wasm32.
+- File unduhan dibuka lagi di aplikasi web tanpa password → tidak terbuka (tetap satu tab).
+- Byte unduhan yang sama diuji dengan PDFium desktop: tanpa password `PasswordRequired`; dengan `abc` → 3 halaman,
+  teks halaman 3 "Halo Dunia halaman 3".
+- Dialog dibuka ulang → kedua field kosong, kedua centang aktif. Escape menutup.
+- Belum dicek manual: dialog Save As desktop (aturan user: pengecekan manual hanya di web).

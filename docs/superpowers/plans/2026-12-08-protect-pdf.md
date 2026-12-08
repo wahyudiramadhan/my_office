@@ -42,7 +42,7 @@
 - [x] Test: terkunci + tertolak tanpa/salah password + teks utuh; edit belum tersimpan + password Unicode; izin tertulis; enkripsi ulang + hapus password file terenkripsi; owner-only; password kosong ditolak.
 - [x] Implementasi V5 (AES-256), owner password acak, `/ID` acak bila tidak ada.
 - [x] `cargo test -p pdf-core --test protect` lolos (6/6); `cargo clippy -p pdf-core --target wasm32-unknown-unknown` bersih.
-- [ ] Commit `feat(pdf-core): password-protect a document with lopdf (AES-256)`
+- [x] Commit `feat(pdf-core): password-protect a document with lopdf (AES-256)`
 
 ### Task 2: Worker, perintah, dialog, desktop + web
 
@@ -58,19 +58,19 @@
   - `save::protected_name(doc: &Path) -> String` = `"<stem> (protected).pdf"` (stem kosong → `Document`), dengan test seperti `extract_name_uses_stem`.
   - Slint `MainWindow`: `callback protect-run(string /* password */, bool /* print */, bool /* copy */)`, `public function open-protect()`, `public function close-protect()`.
 
-- [ ] **Step 1: Test gagal dulu**: `"tool.protect"` ke `active` di `only_listed_commands_are_active`; test `protected_name` di `save.rs`. `cargo test -p my-office` → FAIL.
-- [ ] **Step 2: `commands.rs`** varian `Protect` + mapping; **`save.rs`** `protected_name`. Test lolos.
-- [ ] **Step 3: `worker.rs`**: varian di atas. Desktop: tolak bila `store.is_path_open(out)` ("That file is open in a tab — close it first"), lalu `save::atomic_write(out, &store.protect(id, Some(&password), ..))`, `Ok(nama file out)`. Web: `web::download(nama dari out, bytes)`. Tidak ada `push_recent`/`recent_put`. Tidak mencetak password.
-- [ ] **Step 4: `protect.slint` + `main.slint`**: `ProtectBody` kartu seperti `CombineBody` (Escape = cancel): judul `@tr("Protect a PDF")`, teks bantu `@tr("Anyone opening the copy will need this password.")`, `LineEdit` `input-type: password` placeholder `@tr("Password")` (fokus awal) dan `@tr("Confirm password")` (Enter = Protect bila valid), `CheckBox` `@tr("Allow printing")` dan `@tr("Allow copying text")` (checked), teks merah `@tr("Passwords don't match")` bila konfirmasi tidak kosong dan beda, tombol `@tr("Cancel")` dan primary `@tr("Protect")` (enabled bila valid). Di `main.slint`: import, callback + fungsi di atas, `PopupWindow` 360px terpusat seperti `combine` (`close-policy: no-auto-close`), `close-protect()` = tutup + `root.refocus()`. Isi popup dibuat ulang tiap `show()`, jadi field mulai kosong.
-- [ ] **Step 5: `protect_tool.rs` + `app.rs`**:
+- [x] **Step 1: Test gagal dulu**: `"tool.protect"` ke `active` di `only_listed_commands_are_active`; test `protected_name` di `save.rs`. `cargo test -p my-office` → FAIL.
+- [x] **Step 2: `commands.rs`** varian `Protect` + mapping; **`save.rs`** `protected_name`. Test lolos.
+- [x] **Step 3: `worker.rs`**: varian di atas. Desktop: tolak bila `store.is_path_open(out)` ("That file is open in a tab — close it first"), lalu `save::atomic_write(out, &store.protect(id, Some(&password), ..))`, `Ok(nama file out)`. Web: `web::download(nama dari out, bytes)`. Tidak ada `push_recent`/`recent_put`. Tidak mencetak password.
+- [x] **Step 4: `protect.slint` + `main.slint`**: `ProtectBody` kartu seperti `CombineBody` (Escape = cancel): judul `@tr("Protect a PDF")`, teks bantu `@tr("Anyone opening the copy will need this password.")`, `LineEdit` `input-type: password` placeholder `@tr("Password")` (fokus awal) dan `@tr("Confirm password")` (Enter = Protect bila valid), `CheckBox` `@tr("Allow printing")` dan `@tr("Allow copying text")` (checked), teks merah `@tr("Passwords don't match")` bila konfirmasi tidak kosong dan beda, tombol `@tr("Cancel")` dan primary `@tr("Protect")` (enabled bila valid). Di `main.slint`: import, callback + fungsi di atas, `PopupWindow` 360px terpusat seperti `combine` (`close-policy: no-auto-close`), `close-protect()` = tutup + `root.refocus()`. Isi popup dibuat ulang tiap `show()`, jadi field mulai kosong.
+- [x] **Step 5: `protect_tool.rs` + `app.rs`**:
   - `pub fn open(ui, st)`: Home tampil atau tanpa tab aktif → toast `"Open a PDF first"`; else `open-protect()`.
   - `pub fn wire(ui, st)`: `on_protect_run(pw, print, copy)` → `close-protect()`; ambil `(id, path)` tab aktif; desktop: `rfd::AsyncFileDialog` save, `set_file_name(protected_name(path))`, folder dokumen bila absolut, lalu `send(Request::Protect{..})`; web: `out = PathBuf::from(protected_name(path))` langsung kirim.
   - `pub fn done(ui, res)`: toast `"Saved a password-protected copy: {name}"` / `"Couldn't protect: {e}"`.
   - `app.rs`: hanya `Protect if ui.get_engine_ready() => protect_tool::open(ui, st), Protect => {}`, `Response::Protected(r) => return protect_tool::done(ui, r)`, `protect_tool::wire(ui, &st)` di setup. `send` dibuat `pub(crate)` bila perlu.
-- [ ] **Step 6: Verifikasi**: `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p my-office -p my-office-web --target wasm32-unknown-unknown -- -D warnings`.
-- [ ] **Step 7: Commit** `feat(app): protect a PDF with a password on desktop and web`
+- [x] **Step 6: Verifikasi**: `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p my-office -p my-office-web --target wasm32-unknown-unknown -- -D warnings`.
+- [x] **Step 7: Commit** `feat(app): protect a PDF with a password on desktop and web`
 
 ### Task 3 (controller): pengecekan manual di web
 
-- [ ] `trunk serve --release` (konfigurasi "web"; port lain bila 8080 dipakai). Buka hello-3p → Protect a PDF → password beda → tombol mati + pesan; sama → Protect → unduhan `hello-3p (protected).pdf`. Buka unduhan itu di aplikasi web → gagal terbuka tanpa password. Cek byte unduhan dengan lopdf/test: password benar membuka 3 halaman.
-- [ ] Catat hasil di spec (bagian "Hasil penerimaan") dan commit.
+- [x] `trunk serve --release` (konfigurasi "web"; port lain bila 8080 dipakai). Buka hello-3p → Protect a PDF → password beda → tombol mati + pesan; sama → Protect → unduhan `hello-3p (protected).pdf`. Buka unduhan itu di aplikasi web → gagal terbuka tanpa password. Cek byte unduhan dengan lopdf/test: password benar membuka 3 halaman.
+- [x] Catat hasil di spec (bagian "Hasil penerimaan") dan commit.
