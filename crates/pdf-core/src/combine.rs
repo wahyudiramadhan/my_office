@@ -8,8 +8,8 @@ impl DocStore {
         if files.len() < 2 {
             return Err(CoreError::InvalidEdit("pick at least two files".into()));
         }
+        let _g = lock(); // held through `load`, which requires it
         let bytes = {
-            let _g = lock();
             let mut out = pdfium().create_new_pdf().map_err(|e| CoreError::Corrupt(e.to_string()))?;
             for (file, data) in files {
                 let src = pdfium().load_pdf_from_byte_vec(data, None).map_err(|e| {
