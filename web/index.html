@@ -13,6 +13,7 @@
   <canvas id="canvas"></canvas>
   <input type="file" id="file" accept="application/pdf,.pdf" hidden>
   <input type="file" id="insert" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="combine" accept="application/pdf,.pdf" multiple hidden>
   <script>const t0 = performance.now();</script>
   <script src="pdfium.js" defer></script>
   <script>
@@ -126,6 +127,11 @@
       document.getElementById("insert").addEventListener("change", async (e) => {
         const f = e.target.files[0];
         if (f) app.insert_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
+        e.target.value = "";
+      });
+      // Combine files: every picked file, in order (the app clicks this input).
+      document.getElementById("combine").addEventListener("change", async (e) => {
+        for (const f of e.target.files) app.combine_add_pdf(f.name, new Uint8Array(await f.arrayBuffer()));
         e.target.value = "";
       });
     });

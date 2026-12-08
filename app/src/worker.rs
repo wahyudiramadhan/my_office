@@ -32,6 +32,8 @@ pub enum Request {
     Save { id: DocId, path: PathBuf, then_close: bool },
     /// `split`: `pages` are where each part starts; else the pages to extract into the file `dir_or_path`.
     Export { id: DocId, pages: Vec<u16>, split: bool, dir_or_path: PathBuf },
+    /// (file name, bytes) in order; answered with `Combined` (a new unsaved document).
+    Combine(Vec<(String, Vec<u8>)>),
 }
 
 /// (dirty, can_undo, can_redo) after the request.
@@ -50,6 +52,7 @@ pub enum Response {
     Saved(DocId, PathBuf, Result<(), String>, bool /* then_close */, EditFlags),
     /// Number of files written; the bool is "source had a password" (the output has none).
     Exported(Result<usize, String>, bool),
+    Combined(Result<DocInfo, CoreError>),
 }
 
 fn flags(store: &DocStore, id: DocId) -> EditFlags {
@@ -196,6 +199,7 @@ fn handle(store: &mut DocStore, r: Request) -> Option<Response> {
         Request::Export { id, pages, split, dir_or_path } => {
             Response::Exported(export(store, id, &pages, split, &dir_or_path), store.has_password(id))
         }
+        Request::Combine(files) => Response::Combined(store.combine("Combined.pdf", files)),
     })
 }
 
@@ -218,6 +222,7 @@ fn panicked(r: &Request) -> Option<Response> {
             Response::Saved(*id, path.clone(), Err(e().to_string()), *then_close, (true, false, false))
         }
         Request::Export { .. } => Response::Exported(Err(e().to_string()), false),
+        Request::Combine(_) => Response::Combined(Err(e())),
     })
 }
 

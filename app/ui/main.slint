@@ -14,6 +14,7 @@ import { ToolStrip } from "toolstrip.slint";
 import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
 import { AnnotEditorBody, AnnotPopover } from "annotpop.slint";
+import { CombineBody } from "combine.slint";
 
 export { AnnotRow, CommandItem, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -547,6 +548,38 @@ export component MainWindow inherits Window {
                 root.refocus();
                 root.confirm-done(root.confirm-id, c);
             }
+        }
+    }
+
+    in property <[string]> combine-names;
+    in property <bool> combine-busy;
+    callback combine-add();
+    callback combine-move(int /* index */, int /* -1 | 1 */);
+    callback combine-remove(int);
+    callback combine-run();
+    callback combine-cancel();
+    public function open-combine() {
+        combine.show();
+    }
+    public function close-combine() {
+        combine.close();
+        root.refocus();
+    }
+    combine := PopupWindow {
+        width: 440px;
+        height: combine-body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: topbar.height + 80px;
+        close-policy: no-auto-close;
+        combine-body := CombineBody {
+            width: parent.width;
+            names: root.combine-names;
+            busy: root.combine-busy;
+            add => { root.combine-add(); }
+            move-row(i, d) => { root.combine-move(i, d); }
+            remove(i) => { root.combine-remove(i); }
+            run => { root.combine-run(); }
+            cancel => { root.combine-cancel(); }
         }
     }
 

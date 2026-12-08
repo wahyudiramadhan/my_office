@@ -114,6 +114,8 @@ pub struct AppState {
     exiting: bool,
     /// Edit/undo/redo sent and not answered yet; further edits of that document wait (they would race it).
     pending_edit: HashSet<DocId>,
+    /// The Combine dialog's files (name, bytes), in order.
+    combine_files: Vec<(String, Vec<u8>)>,
     /// Web: the recent list as IndexedDB last published it.
     #[cfg(target_arch = "wasm32")]
     web_recent: Vec<home::Entry>,
@@ -192,6 +194,7 @@ impl AppState {
             dirty: HashSet::new(),
             exiting: false,
             pending_edit: HashSet::new(),
+            combine_files: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             web_recent: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -796,8 +799,9 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 if let Some((name, bytes)) = s.pending_bytes.take_if(|(n, _)| _path == std::path::Path::new(n)) {
                     crate::web::recent_put(&name, &bytes, false);
                 }
+                // a combined document has a relative path and joins Recent when saved
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(f) = crate::recent::recent_file() {
+                if let Some(f) = crate::recent::recent_file().filter(|_| info.path.is_absolute()) {
                     if let Err(e) = crate::recent::push_recent(&f, &info.path, home::now_ms()) {
                         eprintln!("cannot save the recent list: {e}");
                     }
@@ -957,6 +961,10 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                     close_now(ui, st, id);
                 }
                 return;
+            }
+            Response::Combined(res) => {
+                drop(s);
+                return combined(ui, st, res);
             }
             Response::Exported(res, had_password) => {
                 let msg = match res {
@@ -1577,6 +1585,122 @@ pub fn insert_bytes(ui: &MainWindow, bytes: Vec<u8>) {
     }
 }
 
+// --- Combine files: the dialog's list lives here; Slint only sees the names ---
+
+fn refresh_combine(ui: &MainWindow, s: &AppState) {
+    let names: Vec<slint::SharedString> = s.combine_files.iter().map(|(n, _)| n.into()).collect();
+    ui.set_combine_names(ModelRc::new(VecModel::from(names)));
+}
+
+fn open_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
+    st.borrow_mut().combine_files.clear(); // files picked after an earlier Cancel
+    refresh_combine(ui, &st.borrow());
+    ui.invoke_open_combine();
+    pick_combine(ui);
+}
+
+/// Adds the picked PDFs to the end of the Combine list.
+fn pick_combine(_ui: &MainWindow) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::pick_file("combine");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ui = _ui.as_weak();
+        let spawned = slint::spawn_local(async move {
+            let Some(files) = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).pick_files().await else { return };
+            for f in files {
+                let bytes = f.read().await;
+                let Some(ui) = ui.upgrade() else { return };
+                combine_add(&ui, f.file_name(), bytes);
+            }
+        });
+        if let Err(e) = spawned {
+            eprintln!("cannot show the open dialog: {e}");
+        }
+    }
+}
+
+/// A file for the Combine list (desktop picker, or web's `<input id="combine">`). No-op before `setup`.
+pub fn combine_add(ui: &MainWindow, name: String, bytes: Vec<u8>) {
+    let Some(st) = STATE.with(|s| s.borrow().clone()) else { return };
+    let mut s = st.borrow_mut();
+    s.combine_files.push((name, bytes));
+    refresh_combine(ui, &s);
+}
+
+fn wire_combine(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
+    ui.on_combine_move({
+        let (w, st) = (ui.as_weak(), st.clone());
+        move |i, d| {
+            let mut s = st.borrow_mut();
+            let (i, j) = (i as usize, (i + d) as usize); // a negative index wraps to huge: out of range
+            if i < s.combine_files.len() && j < s.combine_files.len() {
+                s.combine_files.swap(i, j);
+            }
+            refresh_combine(&w.unwrap(), &s);
+        }
+    });
+    ui.on_combine_remove({
+        let (w, st) = (ui.as_weak(), st.clone());
+        move |i| {
+            let mut s = st.borrow_mut();
+            if (i as usize) < s.combine_files.len() {
+                s.combine_files.remove(i as usize);
+            }
+            refresh_combine(&w.unwrap(), &s);
+        }
+    });
+    ui.on_combine_add({
+        let w = ui.as_weak();
+        move || pick_combine(&w.unwrap())
+    });
+    ui.on_combine_run({
+        let (w, st) = (ui.as_weak(), st.clone());
+        move || {
+            let ui = w.unwrap();
+            let files = st.borrow().combine_files.clone();
+            if ui.get_combine_busy() || files.len() < 2 {
+                return;
+            }
+            ui.set_combine_busy(true);
+            send(&st, Request::Combine(files));
+        }
+    });
+    ui.on_combine_cancel({
+        let (w, st) = (ui.as_weak(), st.clone());
+        move || {
+            let ui = w.unwrap();
+            st.borrow_mut().combine_files.clear();
+            refresh_combine(&ui, &st.borrow());
+            ui.invoke_close_combine();
+        }
+    });
+}
+
+/// Success opens the new unsaved document in a tab, like Open; failure keeps the list so the bad file can go.
+fn combined(ui: &MainWindow, st: &Rc<RefCell<AppState>>, res: Result<DocInfo, pdf_core::CoreError>) {
+    ui.set_combine_busy(false);
+    match res {
+        Ok(info) => {
+            {
+                let mut s = st.borrow_mut();
+                s.combine_files.clear();
+                set_dirty(&mut s, info.id, true);
+                refresh_combine(ui, &s);
+            }
+            ui.invoke_close_combine();
+            handle_response(ui, st, Response::Opened(Ok(info), PathBuf::new()));
+        }
+        Err(e) => {
+            let m = match e {
+                pdf_core::CoreError::InvalidEdit(m) => m,
+                e => e.to_string(),
+            };
+            ui.invoke_show_toast(format!("Couldn't combine: {m}").into());
+        }
+    }
+}
+
 /// Runs a command-registry id through the same handlers the UI and shortcuts use.
 fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
     use crate::commands::{action, find, Action::*};
@@ -1645,6 +1769,8 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             refresh(ui, st);
         }
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
+        Combine if ui.get_engine_ready() => open_combine(ui, st),
+        Combine => {}
         AnnotComment => annot_tool(ui, "comment"),
         AnnotHighlight => annot_tool(ui, "highlight"),
         AnnotPen => annot_tool(ui, "pen"),
@@ -2054,6 +2180,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let _ = (st, _ui);
     });
     on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
+    wire_combine(ui, &st);
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
 
     let s = st.borrow();

@@ -56,6 +56,15 @@ pub fn insert_pdf(_name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
     .map_err(js_err)
 }
 
+/// Called by index.html for each file picked for Combine files, in order.
+#[wasm_bindgen]
+pub fn combine_add_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+    slint::invoke_from_event_loop(move || {
+        ui(|w| my_office::app::combine_add(w, name, bytes));
+    })
+    .map_err(js_err)
+}
+
 /// Called by index.html when a saved file could not be stored in the recent list (IndexedDB).
 #[wasm_bindgen]
 pub fn recent_save_failed() -> Result<(), JsValue> {
