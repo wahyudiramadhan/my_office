@@ -3,6 +3,7 @@ mod combine;
 mod edit;
 mod engine;
 mod error;
+mod protect;
 mod render;
 mod store;
 mod text;
