@@ -1,6 +1,7 @@
 pub mod annot_tool;
 pub mod app;
 pub mod commands;
+pub mod form_tool;
 pub mod geometry;
 pub mod home;
 pub mod icons;

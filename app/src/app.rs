@@ -1,5 +1,6 @@
 use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
+    form_tool::{click, field_at, on_switch, Click, Editing},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -16,7 +17,7 @@ use crate::{
     sidebar::{flatten_outline, toggle_row},
     AnnotRow, GridItem, HighlightRect, MainWindow, OutlineRow, PageItem, TabRow, ThumbItem,
 };
-use pdf_core::{AnnotInfo, AnnotKind, DocId, DocInfo, EditOp, MarkupStyle, NewAnnot, OutlineItem, RenderedPage, Rotation, TextRun};
+use pdf_core::{AnnotInfo, AnnotKind, DocId, DocInfo, EditOp, FieldInfo, FieldKind, MarkupStyle, NewAnnot, OutlineItem, RenderedPage, Rotation, TextRun};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
 use std::{
     cell::RefCell,
@@ -102,6 +103,12 @@ pub struct AppState {
     annot_sel: Option<(DocId, u16, u32)>,
     /// Select pressed on an annotation over text: selected on release unless the pointer dragged (from this px).
     annot_click: Option<(AnnotRef, (f32, f32))>,
+    /// Form fields per open document, as the worker last listed them (kept through an edit until listed again).
+    pub fields: HashMap<DocId, Vec<FieldInfo>>,
+    /// Documents whose form banner was closed with ✕.
+    fields_hidden: HashSet<DocId>,
+    /// Field open on the page: its document, the field, and the text being typed (None: its option list).
+    field_open: Option<(DocId, FieldInfo, Option<Editing>)>,
     /// Bumped when search hits or the selection change; part of `hl_sig`.
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
@@ -186,6 +193,9 @@ impl AppState {
             annot_pending: None,
             annot_sel: None,
             annot_click: None,
+            fields: HashMap::new(),
+            fields_hidden: HashSet::new(),
+            field_open: None,
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
@@ -224,6 +234,7 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
     let Some(t) = st.tabs.active_tab() else {
         ui.set_pages(ModelRc::default());
         ui.set_page_count(0);
+        ui.set_fields_banner(false);
         st.clear_render_state();
         if let Some(w) = &st.worker {
             w.set_wanted(HashSet::new());
@@ -331,6 +342,8 @@ pub fn refresh_view(ui: &MainWindow, st: &mut AppState) -> bool {
         ui.set_highlights(ModelRc::new(VecModel::from(highlights(st, &l, &sig.6, zoom))));
         st.hl_sig = Some(sig);
     }
+    ui.set_fields_banner(st.fields.get(&doc).is_some_and(|v| !v.is_empty()) && !st.fields_hidden.contains(&doc));
+    place_field(ui, st, &l, zoom);
     ui.set_content_width(l.content_w);
     ui.set_content_height(l.content_h);
     ui.set_page(current as i32 + 1);
@@ -351,6 +364,12 @@ fn highlights(st: &AppState, l: &Layout, vis: &[u16], zoom: f32) -> Vec<Highligh
         let r = rotate_rect(r, size, t.rotation);
         out.push(HighlightRect { page: page as i32, x: p.x + r.x * sc, y: p.y + r.y * sc, w: r.w * sc, h: r.h * sc, kind });
     };
+    // first, so hits and the selection draw over them; shown only while "Highlight fields" is on
+    if !st.fields_hidden.contains(&doc) {
+        for f in st.fields.get(&doc).into_iter().flatten().filter(|f| vis.contains(&f.page)) {
+            push(f.page, f.rect, 4);
+        }
+    }
     if let (Some(res), true) = (&st.search.result, st.search_doc == Some(doc)) {
         // numbered like SearchNav: every rect of every hit, in order
         let rects = res.hits.iter().flat_map(|h| h.rects.iter().map(move |r| (h.page, *r)));
@@ -373,6 +392,25 @@ fn highlights(st: &AppState, l: &Layout, vis: &[u16], zoom: f32) -> Vec<Highligh
         }
     }
     out
+}
+
+/// Shows the open field's editor (or option list) over the field's box, in content px.
+fn place_field(ui: &MainWindow, st: &AppState, l: &Layout, zoom: f32) {
+    let t = st.tabs.active_tab();
+    let open = st.field_open.as_ref().filter(|o| t.is_some_and(|t| t.doc.id == o.0));
+    let (Some(t), Some((_, f, editing))) = (t, open) else {
+        ui.set_field_mode(0);
+        return;
+    };
+    let (Some(p), Some(&size)) = (l.placed.iter().find(|p| p.index == f.page), t.doc.pages.get(f.page as usize)) else { return };
+    let sc = PX_PER_PT * zoom;
+    let r = rotate_rect(f.rect, size, t.rotation);
+    ui.set_field_box(HighlightRect { page: f.page as i32, x: p.x + r.x * sc, y: p.y + r.y * sc, w: r.w * sc, h: r.h * sc, kind: 4 });
+    // one line: the text about fills the box; several lines wrap at a form-like size
+    let multiline = matches!(f.kind, FieldKind::Text { multiline: true });
+    ui.set_field_font(if multiline { 10.0 * sc } else { f.rect.h.min(f.rect.w) * 0.7 * sc });
+    ui.set_field_multiline(multiline);
+    ui.set_field_mode(if editing.is_some() { 1 } else { 2 });
 }
 
 /// Sets the search status: hit count, or "no searchable text" when nothing matched and no page has text.
@@ -419,6 +457,11 @@ fn clear_search(st: &mut AppState) {
 pub fn forget_doc(st: &mut AppState, id: DocId, closed: bool) {
     st.text.retain(|k, _| k.0 != id);
     st.annots.remove(&id);
+    if closed {
+        st.fields.remove(&id);
+        st.fields_hidden.remove(&id);
+        st.field_open.take_if(|o| o.0 == id);
+    }
     // a closed document's editor adds nothing on OK; after an edit only an index-based one is stale
     if st.annot_pending.as_ref().is_some_and(|p| p.0 == id && (closed || !p.2.survives_edit())) {
         st.annot_pending = None;
@@ -553,6 +596,7 @@ fn info_text(d: &DocInfo) -> String {
 
 /// Applies a tab action that changes which document shows (activate, next, close) and brings the view along.
 fn switch_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: TabAction) {
+    commit_field(ui, st);
     let (before, page) = {
         let mut s = st.borrow_mut();
         let before = s.tabs.active;
@@ -806,6 +850,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 if let Some(w) = &s.worker {
                     w.send(Request::Outline(info.id));
                     w.send(Request::Annots(info.id));
+                    w.send(Request::Fields(info.id));
                 }
                 // goes through the search bar's own path, so the status logic runs too
                 if let (Some(w), Some(q)) = (&s.worker, s.debug_search.clone()) {
@@ -872,6 +917,17 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 }
                 return;
             }
+            Response::Fields(id, res) => match res {
+                Ok(f) if s.tabs.tabs.iter().any(|t| t.doc.id == id) => {
+                    s.fields.insert(id, f);
+                    s.hl_gen += 1;
+                }
+                Ok(_) => return, // closed meanwhile
+                Err(e) => {
+                    eprintln!("cannot read form fields: {e}");
+                    return;
+                }
+            },
             Response::TextLayer(id, page, res) => {
                 if !s.tabs.tabs.iter().any(|t| t.doc.id == id) {
                     return; // closed meanwhile
@@ -1033,6 +1089,7 @@ fn doc_edited(ui: &MainWindow, s: &mut AppState, info: DocInfo) {
     if let Some(w) = &s.worker {
         w.send(Request::Outline(id));
         w.send(Request::Annots(id));
+        w.send(Request::Fields(id));
     }
     if s.search_doc == Some(id) {
         ui.set_search_query("".into());
@@ -1059,6 +1116,7 @@ fn close_now(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
 
 /// Closes a tab; a dirty one asks Save / Don't save / Cancel first.
 fn close_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
+    commit_field(ui, st); // first, so a value typed into this tab counts as unsaved
     if unsaved(&st.borrow(), id) {
         return confirm_close(ui, st, id);
     }
@@ -1374,6 +1432,38 @@ fn add_annot(ui: &MainWindow, st: &RefCell<AppState>, doc: DocId, page: u16, ann
 fn edit_annot(ui: &MainWindow, st: &RefCell<AppState>, doc: DocId, op: EditOp) {
     if !send_edit(st, Request::Edit(doc, op)) {
         ui.invoke_show_toast("Please wait…".into());
+    }
+}
+
+/// Ends the open field: typed text that changed is committed (Enter, a click elsewhere, another field).
+fn commit_field(ui: &MainWindow, st: &RefCell<AppState>) {
+    let Some((doc, f, editing)) = st.borrow_mut().field_open.take() else { return };
+    ui.set_field_mode(0);
+    if let Some(value) = on_switch(editing) {
+        edit_annot(ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value });
+    }
+}
+
+/// Opens `doc`'s field `k` (after committing the open one): toggles at once, text and choices get an editor on the page.
+fn open_field(ui: &MainWindow, st: &Rc<RefCell<AppState>>, doc: DocId, k: usize) {
+    commit_field(ui, st);
+    let Some(f) = st.borrow().fields.get(&doc).and_then(|v| v.get(k)).cloned() else { return };
+    match click(&f) {
+        Click::ReadOnly => ui.invoke_show_toast("This field is read-only".into()),
+        Click::Ignore => {}
+        Click::Set(value) => edit_annot(ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value }),
+        Click::Type => {
+            let value = f.value.clone();
+            st.borrow_mut().field_open = Some((doc, f, Some(Editing { field: k, original: value.clone(), text: value.clone() })));
+            refresh(ui, st); // shows the editor before it takes the focus
+            ui.invoke_start_field_edit(value.into());
+        }
+        Click::Choose => {
+            let options: Vec<slint::SharedString> = f.options.iter().map(Into::into).collect();
+            ui.set_field_options(ModelRc::new(VecModel::from(options)));
+            st.borrow_mut().field_open = Some((doc, f, None));
+            refresh(ui, st);
+        }
     }
 }
 
@@ -1773,7 +1863,18 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_grid_open, |ui, st, i| goto_page(&ui, st, i as i64));
     on!(on_pointer_down, |ui, st, page, x, y| {
+        commit_field(&ui, st);
         let tool = ui.get_tool();
+        // fields open with Select (and in Read mode, which keeps Select); a field click starts no text selection
+        if tool == "select" {
+            let hit = {
+                let s = st.borrow();
+                page_point(&s, page, x, y).and_then(|(d, i, p)| field_at(s.fields.get(&d)?, i, p).map(|k| (d, k)))
+            };
+            if let Some((doc, k)) = hit {
+                return open_field(&ui, st, doc, k);
+            }
+        }
         if matches!(tool.as_str(), "comment" | "stamp" | "pen" | "draw") {
             return annot_down(&ui, st, &tool, page, x, y);
         }
@@ -1853,6 +1954,44 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         if let Some((hit, _)) = click {
             select_annot(&ui, st, Some(hit));
         }
+    });
+    on!(on_field_edited, |_ui, st, text| {
+        if let Some((_, _, Some(e))) = st.borrow_mut().field_open.as_mut() {
+            e.text = text.into();
+        }
+    });
+    on!(on_field_accepted, |ui, st| commit_field(&ui, st));
+    on!(on_field_cancel, |ui, st| {
+        st.borrow_mut().field_open = None;
+        ui.set_field_mode(0);
+    });
+    on!(on_field_choose, |ui, st, i| {
+        let Some((doc, f, _)) = st.borrow_mut().field_open.take() else { return };
+        ui.set_field_mode(0);
+        if let Some(o) = f.options.get(i as usize).filter(|o| **o != f.value) {
+            edit_annot(&ui, st, doc, EditOp::SetField { page: f.page, index: f.index, value: pdf_core::FieldValue::Choice(o.clone()) });
+        }
+    });
+    on!(on_open_field, |ui, st, page, index| {
+        let found = {
+            let s = st.borrow();
+            s.tabs.active.and_then(|d| {
+                let k = s.fields.get(&d)?.iter().position(|f| f.page as i32 == page && f.index as i32 == index)?;
+                Some((d, k))
+            })
+        };
+        if let Some((doc, k)) = found {
+            open_field(&ui, st, doc, k);
+        }
+    });
+    on!(on_fields_banner_closed, |ui, st| {
+        {
+            let mut s = st.borrow_mut();
+            let Some(d) = s.tabs.active else { return };
+            s.fields_hidden.insert(d);
+            s.hl_gen += 1;
+        }
+        refresh(&ui, st);
     });
     on!(on_annot_editor_done, |ui, st, ok, text| {
         let pending = st.borrow_mut().annot_pending.take();
@@ -1967,6 +2106,11 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
                 let sel = st.borrow().annot_sel.filter(|&(d, p, i)| ui.get_mode() != "read" && listed(&st.borrow(), d, p, i));
                 let Some((doc, page, index)) = sel else { return false };
                 edit_annot(&ui, st, doc, EditOp::DeleteAnnot { page, index });
+                return true;
+            }
+            None if key == "\u{1b}" && st.borrow().field_open.is_some() => {
+                st.borrow_mut().field_open = None;
+                ui.set_field_mode(0);
                 return true;
             }
             None if key == "\u{1b}" && st.borrow().annot_sel.is_some() => {

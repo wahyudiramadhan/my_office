@@ -127,6 +127,25 @@ export component MainWindow inherits Window {
     callback pointer-move <=> view.pointer-move;
     callback pointer-up <=> view.pointer-up;
 
+    // form fields: the banner shows while the active document has fields (and ✕ was not pressed for it)
+    in property <bool> fields-banner;
+    in-out property <bool> highlight-fields: true;
+    callback fields-banner-closed();
+    in property <int> field-mode <=> view.field-mode;
+    in property <HighlightRect> field-box <=> view.field-box;
+    in property <bool> field-multiline <=> view.field-multiline;
+    in property <length> field-font <=> view.field-font;
+    in property <[string]> field-options <=> view.field-options;
+    callback field-edited <=> view.field-edited;
+    callback field-accepted();
+    callback field-cancel();
+    callback field-choose(int);
+    // opens the field (page index, widget /Annots index) of the active document: typing, options or a toggle
+    callback open-field(int, int);
+    public function start-field-edit(text: string) {
+        view.start-field-edit(text);
+    }
+
     in-out property <bool> search-open;
     // 0 nothing to show, 1 "{search-count} results", 2 no searchable text
     in property <int> search-state;
@@ -341,7 +360,53 @@ export component MainWindow inherits Window {
                                     root.search-closed();
                                 }
                             }
+                            if root.fields-banner: Rectangle {
+                                background: #2F80ED22;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 4px;
+                                    padding-top: 2px;
+                                    padding-bottom: 2px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: @tr("This document has fillable form fields");
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Button {
+                                        text: @tr("Highlight fields");
+                                        checkable: true;
+                                        checked <=> root.highlight-fields;
+                                    }
+                                    Rectangle {
+                                        width: 28px;
+                                        border-radius: 6px;
+                                        background: banner-x.has-hover ? Palette.foreground.with-alpha(0.12) : transparent;
+                                        accessible-role: button;
+                                        accessible-label: @tr("Hide form fields banner");
+                                        accessible-action-default => { root.fields-banner-closed(); }
+                                        Image {
+                                            width: 14px;
+                                            height: 14px;
+                                            source: @image-url("icons/x.svg");
+                                            colorize: Palette.foreground;
+                                        }
+                                        banner-x := TouchArea { clicked => { root.fields-banner-closed(); } }
+                                    }
+                                }
+                            }
                             view := DocumentView {
+                                show-fields: root.fields-banner && root.highlight-fields;
+                                field-accepted => {
+                                    keys.focus();
+                                    root.field-accepted();
+                                }
+                                field-cancel => {
+                                    keys.focus();
+                                    root.field-cancel();
+                                }
+                                field-choose(i) => { root.field-choose(i); }
                                 hand: root.tool == "hand";
                                 drawing: root.tool == "comment" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp";
                                 hand-down => { keys.focus(); }
