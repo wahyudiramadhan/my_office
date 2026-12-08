@@ -421,21 +421,70 @@ fn damaged_form_pdf() -> Vec<u8> {
     out
 }
 
+/// Page 0 pixels at scale 1, with `r` painted white.
+fn pixels_outside(s: &DocStore, id: DocId, r: RectPt) -> Vec<u8> {
+    let mut img = s.render_page(id, 0, 1.0, Rotation::R0).unwrap();
+    for y in r.y as u32..((r.y + r.h).ceil() as u32).min(img.height) {
+        for x in r.x as u32..((r.x + r.w).ceil() as u32).min(img.width) {
+            let i = ((y * img.width + x) * 4) as usize;
+            img.rgba[i..i + 4].copy_from_slice(&[255; 4]);
+        }
+    }
+    img.rgba
+}
+
+/// A lenient lopdf load would drop the damaged object and the rewrite would lose it. Form edits start from PDFium's
+/// re-save instead, so the edit either fails cleanly or keeps everything PDFium sees.
 #[test]
-fn damaged_file_refuses_form_edits() {
+fn damaged_object_is_never_silently_dropped() {
     let bytes = damaged_form_pdf();
-    // lopdf in its default (lenient) mode would load it and silently drop the object.
     assert!(lopdf::Document::load_mem(&bytes).is_ok());
     let mut s = store();
     let id = s.open_bytes("damaged.pdf", bytes.clone(), None).unwrap().id;
-    let r = set(&mut s, id, "name", 0, FieldValue::Text("Budi".into()));
-    assert!(matches!(r, Err(CoreError::InvalidEdit(_))), "{r:?}");
-    assert!(matches!(
-        s.edit(id, EditOp::ClearForm),
-        Err(CoreError::InvalidEdit(_))
-    ));
-    assert_eq!(s.bytes(id).unwrap(), bytes);
-    assert!(!s.can_undo(id));
+    let before = s.fields(id).unwrap();
+    let name = field(&s, id, "name", 0);
+    let px = pixels_outside(&s, id, name.rect);
+    match set(&mut s, id, "name", 0, FieldValue::Text("Budi".into())) {
+        Err(e) => {
+            assert!(matches!(e, CoreError::InvalidEdit(_)), "{e:?}");
+            assert_eq!(s.bytes(id).unwrap(), bytes);
+            assert!(!s.can_undo(id));
+        }
+        Ok(()) => {
+            let mut want = before.clone();
+            want[name.index as usize].value = "Budi".into();
+            assert_eq!(s.fields(id).unwrap(), want);
+            assert_eq!(s.info(id).unwrap().page_count, 2);
+            assert!(
+                pixels_outside(&s, id, name.rect) == px,
+                "page 0 changed outside the edited field"
+            );
+        }
+    }
+}
+
+#[test]
+fn wrong_xref_offset_still_fills() {
+    let mut bytes = std::fs::read(fixture("form.pdf")).unwrap();
+    let at = bytes
+        .windows(15)
+        .position(|w| w == b"startxref\n2754\n")
+        .unwrap()
+        + 10;
+    bytes[at..at + 4].copy_from_slice(b"2750");
+    let strict = lopdf::LoadOptions {
+        strict: true,
+        ..Default::default()
+    };
+    assert!(
+        lopdf::Document::load_mem_with_options(&bytes, strict).is_err(),
+        "fixture: xref really is off"
+    );
+    let mut s = store();
+    let id = s.open_bytes("bad-xref.pdf", bytes, None).unwrap().id;
+    set(&mut s, id, "name", 0, FieldValue::Text("Budi".into())).unwrap();
+    let (s2, id2) = reopen(&s, id);
+    assert_eq!(field(&s2, id2, "name", 0).value, "Budi");
 }
 
 #[test]

@@ -123,7 +123,7 @@ fn apply(doc: &mut PdfDocument, op: EditOp, count: u16, src: &[u8], pw: Option<&
             }
             doc.pages_mut().copy_page_range_from_document(&src, 0..=n - 1, at).map_err(corrupt)?;
         }
-        op @ (EditOp::SetField { .. } | EditOp::ClearForm) => crate::form::apply(doc, op, src, pw)?,
+        op @ (EditOp::SetField { .. } | EditOp::ClearForm) => crate::form::apply(doc, op, pw)?,
         op => crate::annot::apply(doc, op, count, src, pw)?,
     }
     Ok(())

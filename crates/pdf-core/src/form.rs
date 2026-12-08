@@ -249,17 +249,15 @@ fn write(
     Ok(kids)
 }
 
-/// Runs a form op (caller holds `lock()`): edits `src` with lopdf, reloads `doc` from the result, and renders every
+/// Runs a form op (caller holds `lock()`): edits PDFium's re-save of `doc` with lopdf, reloads `doc` from the result, and renders every
 /// page holding a changed widget so PDFium writes its /AP. Never sets /NeedAppearances (PDFium would then replace the
 /// file's own checkbox/radio appearances).
-pub(crate) fn apply(
-    doc: &mut PdfDocument,
-    op: EditOp,
-    src: &[u8],
-    pw: Option<&str>,
-) -> Result<(), CoreError> {
-    // A lenient load drops what it cannot parse, and the whole file is rewritten from `d`: refuse instead.
-    let mut d = load(src, pw, true).map_err(|_| {
+pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, pw: Option<&str>) -> Result<(), CoreError> {
+    // The whole file is rewritten from `d`, and a lenient lopdf load silently drops what it cannot parse. So load
+    // PDFium's own re-save (normalised xref, so files with bad offsets still work) strictly, and refuse on failure.
+    // The stored bytes are the original file until the first edit, so they are not guaranteed to be PDFium-written.
+    let saved = doc.save_to_bytes().map_err(err)?;
+    let mut d = load(&saved, pw, true).map_err(|_| {
         invalid("form editing is not supported for this file (it has damaged parts)")
     })?;
     // shortcut: lopdf saves decrypted, so encrypted files are refused; re-encrypt with the loaded state to support them
