@@ -16,6 +16,10 @@ dirs = "6"
 rfd = "0.18"
 slint = { version = "1", features = ["backend-winit", "renderer-skia", "unstable-winit-030"] }
 
+# macOS: route Cmd+Q / Dock Quit through the unsaved-changes prompt (already in the tree via winit/muda).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 # Web: Skia is not available on wasm32; femtovg draws through WebGL.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 slint = { version = "1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg"] }

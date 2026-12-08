@@ -8,6 +8,8 @@ pub mod layout;
 pub mod open_flow;
 pub mod organize;
 pub mod page_cache;
+#[cfg(target_os = "macos")]
+mod quit_mac;
 pub mod recent;
 pub mod save;
 #[cfg(target_arch = "wasm32")]

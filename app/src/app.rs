@@ -1072,6 +1072,22 @@ fn close_tab(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: DocId) {
     switch_tab(ui, st, TabAction::Close(id));
 }
 
+/// The user asked to quit (window close button, Cmd+Q): true when nothing is unsaved;
+/// otherwise starts the Save / Don't save / Cancel flow, which quits once every tab is settled.
+#[cfg(not(target_arch = "wasm32"))]
+fn may_quit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) -> bool {
+    if st.borrow().exiting {
+        return false; // its dialogs are already on the way
+    }
+    let any = { let b = st.borrow(); b.tabs.tabs.iter().any(|t| unsaved(&b, t.doc.id)) };
+    if !any {
+        return true;
+    }
+    st.borrow_mut().exiting = true;
+    continue_exit(ui, st);
+    false
+}
+
 /// During an app exit: asks about the next dirty tab, or quits when none is left.
 fn continue_exit(ui: &MainWindow, st: &Rc<RefCell<AppState>>) {
     let next = {
@@ -2130,16 +2146,32 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         let (weak, s) = (ui.as_weak(), st.clone());
         ui.window().on_close_requested(move || {
             let Some(ui) = weak.upgrade() else { return slint::CloseRequestResponse::HideWindow };
-            if s.borrow().exiting {
-                return slint::CloseRequestResponse::KeepWindowShown; // its dialogs are already on the way
+            if may_quit(&ui, &s) {
+                slint::CloseRequestResponse::HideWindow
+            } else {
+                slint::CloseRequestResponse::KeepWindowShown
             }
-            let any = { let b = s.borrow(); b.tabs.tabs.iter().any(|t| unsaved(&b, t.doc.id)) };
-            if !any {
-                return slint::CloseRequestResponse::HideWindow;
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (weak, s) = (ui.as_weak(), st.clone());
+        crate::quit_mac::install(move || {
+            let Some(ui) = weak.upgrade() else { return true };
+            // AppKit asks from inside its event dispatch: answer now, run the dialogs on the next turn
+            let Ok(b) = s.try_borrow() else { return false };
+            if !b.exiting && !b.tabs.tabs.iter().any(|t| unsaved(&b, t.doc.id)) {
+                return true;
             }
-            s.borrow_mut().exiting = true;
-            continue_exit(&ui, &s);
-            slint::CloseRequestResponse::KeepWindowShown
+            drop(b);
+            let s = s.clone();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if !may_quit(&ui, &s) {
+                    return; // the exit flow quits once every tab is settled
+                }
+                let _ = slint::quit_event_loop();
+            });
+            false
         });
     }
     set_tools(ui, "all");

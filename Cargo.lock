@@ -2907,6 +2907,7 @@ dependencies = [
  "chrono",
  "dirs",
  "i-slint-backend-testing",
+ "objc2 0.6.5",
  "pdf-core",
  "rfd",
  "serde",
