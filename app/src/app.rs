@@ -691,7 +691,7 @@ fn refresh_recent(ui: &MainWindow, st: &AppState) {
     ui.set_recent(ModelRc::new(VecModel::from(rows)));
 }
 
-fn send(st: &RefCell<AppState>, r: Request) {
+pub(crate) fn send(st: &RefCell<AppState>, r: Request) {
     if let Some(w) = &st.borrow().worker {
         w.send(r);
     }
@@ -1082,6 +1082,7 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                 drop(s);
                 return combined(ui, st, res);
             }
+            Response::Protected(r) => return crate::protect_tool::done(ui, r),
             Response::Exported(res, had_password) => {
                 let msg = match res {
                     Ok(n) => {
@@ -1987,6 +1988,16 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         Palette | Organize => toast(find(id).map_or(id, |c| c.title)),
         Combine if ui.get_engine_ready() => open_combine(ui, st),
         Combine => {}
+        Protect if ui.get_engine_ready() => {
+            commit_field(ui, st); // the copy is made from the worker's document: a typed value must reach it first
+            let waiting = { let s = st.borrow(); s.tabs.active.is_some_and(|d| s.field_queue.waiting(d)) };
+            if waiting {
+                ui.invoke_show_toast("Please wait…".into());
+            } else {
+                crate::protect_tool::open(ui, st);
+            }
+        }
+        Protect => {}
         AnnotComment => annot_tool(ui, "comment"),
         AnnotHighlight => annot_tool(ui, "highlight"),
         AnnotPen => annot_tool(ui, "pen"),
@@ -2556,6 +2567,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     });
     on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
     wire_combine(ui, &st);
+    crate::protect_tool::wire(ui, &st);
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));
 
     let s = st.borrow();

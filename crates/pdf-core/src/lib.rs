@@ -4,6 +4,7 @@ mod edit;
 mod engine;
 mod error;
 mod form;
+mod protect;
 mod render;
 mod store;
 mod text;

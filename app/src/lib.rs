@@ -11,6 +11,7 @@ pub mod organize;
 pub mod page_cache;
 #[cfg(target_os = "macos")]
 mod quit_mac;
+pub mod protect_tool;
 pub mod recent;
 pub mod save;
 #[cfg(target_arch = "wasm32")]
