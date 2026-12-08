@@ -73,8 +73,8 @@ fn render_clamps_tiny_scale() {
 fn render_text_page_is_not_blank() {
     let (s, id) = open_hello();
     let r = s.render_page(id, 0, 1.0, Rotation::R0).unwrap();
-    assert!(r.rgba.chunks_exact(4).any(|p| p[0] < 128));
-    assert!(r.rgba.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(r.rgba.as_chunks::<4>().0.iter().any(|p| p[0] < 128));
+    assert!(r.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn render_after_source_deleted_still_works() {
 
 fn dark_centroid(r: &pdf_core::RenderedPage) -> (f64, f64) {
     let (mut sx, mut sy, mut n) = (0f64, 0f64, 0f64);
-    for (i, p) in r.rgba.chunks_exact(4).enumerate() {
+    for (i, p) in r.rgba.as_chunks::<4>().0.iter().enumerate() {
         if p[0] < 128 {
             sx += (i as u32 % r.width) as f64;
             sy += (i as u32 / r.width) as f64;
@@ -113,7 +113,7 @@ fn render_rotation_moves_content_clockwise() {
     ];
     for (rot, (left, top)) in expect {
         let r = s.render_page(id, 0, 1.0, rot).unwrap();
-        assert!(r.rgba.chunks_exact(4).all(|p| p[3] == 255), "{rot:?} not opaque");
+        assert!(r.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "{rot:?} not opaque");
         let (cx, cy) = dark_centroid(&r);
         assert_eq!(cx < 0.5, left, "{rot:?} cx={cx}");
         assert_eq!(cy < 0.5, top, "{rot:?} cy={cy}");

@@ -55,7 +55,7 @@ fn encrypted_roundtrip_keeps_password() {
     let doc = p.load_pdf_from_file(&fixture("encrypted.pdf"), Some("rahasia")).unwrap();
     let bytes = doc.save_to_bytes().unwrap();
     // Observed: PDFium keeps the encryption (same user password) on a full save.
-    let err = p.load_pdf_from_byte_vec(bytes.clone(), None).err().expect("password still required");
+    let err = p.load_pdf_from_byte_vec(bytes.clone(), None).expect_err("password still required");
     assert!(matches!(err, PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)));
     let re = p.load_pdf_from_byte_vec(bytes, Some("rahasia")).unwrap();
     assert_eq!(re.pages().len(), 3);
