@@ -1,4 +1,5 @@
 mod annot;
+mod combine;
 mod edit;
 mod engine;
 mod error;

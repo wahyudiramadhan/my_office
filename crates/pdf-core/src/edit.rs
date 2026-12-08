@@ -37,6 +37,11 @@ pub(crate) struct History {
 }
 
 impl History {
+    /// History of a document that exists only in memory: dirty from the start, nothing to undo.
+    pub(crate) fn unsaved() -> Self {
+        Self { rev: 1, last_rev: 1, ..Self::default() }
+    }
+
     fn record(&mut self, old: Vec<u8>) {
         self.undo.push((self.rev, old));
         self.redo.clear();

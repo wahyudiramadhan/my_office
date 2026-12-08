@@ -103,7 +103,7 @@ pub(crate) fn read_doc(
 }
 
 pub struct DocStore {
-    next_id: u64,
+    pub(crate) next_id: u64,
     by_path: HashMap<PathBuf, DocId>,
     pub(crate) docs: HashMap<DocId, Entry>,
 }
@@ -148,7 +148,7 @@ impl DocStore {
     }
 
     /// Caller holds `lock()`.
-    fn load(&mut self, key: PathBuf, path: PathBuf, bytes: Vec<u8>, password: Option<&str>) -> Result<DocInfo, CoreError> {
+    pub(crate) fn load(&mut self, key: PathBuf, path: PathBuf, bytes: Vec<u8>, password: Option<&str>) -> Result<DocInfo, CoreError> {
         let id = DocId(self.next_id);
         let (doc, info) = read_doc(id, path, bytes.clone(), password)?;
         self.next_id += 1;
