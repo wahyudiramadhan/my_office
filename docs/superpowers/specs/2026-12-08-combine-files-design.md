@@ -103,3 +103,16 @@ pub fn combine(&mut self, name: &str, files: Vec<(String, Vec<u8>)>) -> Result<D
 
 Tata letak persis dialog, ikon tombol (ikon Lucide yang sudah ada: `chevron-up`, `chevron-down`, `x`, `plus`), dan
 penanganan detail Slint diserahkan ke pembangun selama mengikuti gaya `DialogCard` di `main.slint`.
+
+## Hasil penerimaan (2026-12-08)
+
+- `cargo test --workspace` lolos (termasuk 6 test baru di `crates/pdf-core/tests/combine.rs`: urutan halaman, jumlah
+  halaman, dirty tanpa undo, dua kali combine = dua dokumen, minimal dua file, file berpassword dan file rusak ditolak
+  dengan nama file).
+- `cargo clippy --workspace --all-targets -- -D warnings` dan clippy wasm32 bersih (dua lint lama di test pdf-core ikut
+  dirapikan).
+- Cek manual di build web: alat Combine files membuka dialog dan pemilih file; dua file masuk lewat
+  `<input id="combine" multiple>`; urutan diubah (two-lines naik); Combine → tab "• Combined.pdf" 4 halaman dengan urutan
+  benar dan peringatan keluar-halaman aktif; Save mengunduh "Combined.pdf" dan tanda dirty hilang; `encrypted.pdf` →
+  toast `Couldn't combine: "encrypted.pdf" is password-protected`, daftar tetap; hapus baris dan Escape berfungsi.
+- Belum dicek manual (aturan: cek manual hanya di web): jalur desktop `rfd` multi-pilih dan Save As pertama.
