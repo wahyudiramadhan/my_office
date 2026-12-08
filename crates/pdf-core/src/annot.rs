@@ -280,16 +280,24 @@ fn add(doc: &mut PdfDocument, page: u16, annot: NewAnnot, author: &str, when: Da
                 a.objects_mut().add_path_object(path).map_err(err)?;
             }
             if let SignatureArt::Typed(t) = &art {
-                let mut o = a.objects_mut().create_text_object(b.left(), b.bottom(), t.trim(), ti, b.height() * 0.6).map_err(err)?;
-                let w = o.bounds().map_err(err)?.width();
-                if w > b.width() {
-                    let k = b.width().value / w.value;
+                // Built detached and added last: PDFium only writes an annotation object's state as of its insertion.
+                let mut o = PdfPageTextObject::new(doc, t.trim(), ti, PdfPoints::new(r.h * 0.6)).map_err(err)?;
+                o.set_fill_color(INK_BLUE).map_err(err)?;
+                // Upright as displayed: undo the page's /Rotate (user space turns clockwise by it on screen).
+                let rot = p.rotation().map_err(err)?.as_degrees();
+                if rot != 0.0 {
+                    o.rotate_counter_clockwise_degrees(rot).map_err(err)?;
+                }
+                let ob = o.bounds().map_err(err)?;
+                let k = (b.width().value / ob.width().value).min(b.height().value / ob.height().value).min(1.0);
+                if k < 1.0 {
                     o.scale(k, k).map_err(err)?;
                 }
                 let ob = o.bounds().map_err(err)?;
                 let dx = (b.left() + b.width() / 2.0) - (ob.left() + ob.width() / 2.0);
                 let dy = (b.bottom() + b.height() / 2.0) - (ob.bottom() + ob.height() / 2.0);
                 o.translate(dx, dy).map_err(err)?;
+                a.objects_mut().add_text_object(o).map_err(err)?;
             }
         }
         NewAnnot::Stamp { at, label, color } => {
