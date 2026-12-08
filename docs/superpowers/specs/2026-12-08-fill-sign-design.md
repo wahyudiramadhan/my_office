@@ -69,3 +69,54 @@ Tanda tangan: **Stamp dengan appearance vektor** (dipilih) vs Ink (Ink tidak men
 - Fixture form: PDF kecil berisi teks satu baris, teks multi-baris, checkbox, grup radio, combo, list, dan satu field read-only, dibuat oleh skrip/test yang ikut di-commit.
 - Format penyimpanan tanda tangan di settings (mis. daftar goresan dalam koordinat ternormalisasi, atau teks), ketebalan tinta, ukuran kanvas dialog.
 - Test: tiap jenis field diisi → simpan → buka ulang → nilai terbaca kembali dan field punya `/AP`; kosongkan form + undo; tanda tangan gambar dan ketik ditempel → buka ulang → Stamp ada, punya `/AP`, piksel di kotaknya tidak putih. UI dicek manual di web.
+
+## Temuan uji coba (Task 1)
+
+Diukur di `crates/pdf-core/tests/form_spike.rs` dengan fixture `crates/pdf-core/tests/fixtures/form.pdf` (dibuat oleh test `#[ignore] make_form_fixture`, lopdf; 2 halaman Letter, halaman 1 `/Rotate 90`). Field `name` sengaja punya AP kosong `/Tx BMC EMC` seperti buatan Acrobat; `address`, `note`, `country`, `lang` tanpa AP; `agree` dan anak radio `size` punya AP on/off sendiri. "AP" = `/AP /N` (untuk tombol: state sesuai `/AS`) di file hasil simpan memuat nilai baru (`(Budi) Tj`, dst.; list: baris terpilih bertulisan putih `1 g`; tombol: isi AP on milik file). "Terender" = piksel non-putih di kotak field saat file dibuka ulang dan dirender 200 dpi dengan `render_form_data(true)`.
+
+| Jenis | Jalur | AP berisi nilai baru | Terender |
+|---|---|---|---|
+| Teks dengan AP lama (`name`) | `set_value` + (a) simpan / (b) render lalu simpan / (c) simpan, buka, simpan | **tidak** (AP kosong lama tetap) | **tidak** (0 px, PDFium pun memakai AP lama) |
+| Teks tanpa AP (`address`, `note`) | `set_value` (a) / (c) | tidak (tetap tanpa AP) | ya (PDFium membuat tampilan saat render) |
+| Teks tanpa AP | `set_value` (b) | ya | ya |
+| Checkbox | `set_checked(true)`, (a)–(c) | **tidak**: `/V` dan `/AS` ditulis sebagai *string* `(/Yes)`, bukan name, jadi state `/Yes` tidak terpilih | hampir tidak (75 px, bukan kotak AP) |
+| Radio | `M.set_checked()`, (a)–(c) | **tidak**: menyalin `/AS` saat ini (`Off`) ke `/V` anak; induk tetap `/Off` (dan mencetak debug `println!` ke stdout) | tidak |
+| Combo, list | API publik | tidak ada setter | — |
+| Teks, combo, list | lopdf: set `/V`, hapus `/AP` → buka di PDFium → simpan tanpa render | tidak | ya |
+| Teks, combo, list | lopdf: set `/V`, hapus `/AP` → buka → **render halaman** → simpan (dan tetap setelah buka + simpan lagi) | **ya** (Helvetica 10 sesuai `/DA`) | ya |
+| Checkbox, radio | lopdf: `/V` dan `/AS` sebagai name (radio: `/V` di induk, `/AS` tiap anak) | ya (AP on/off milik file dipakai apa adanya) | ya (529 / 289 px) |
+| Semua | lopdf + `/AcroForm /NeedAppearances true` + render | teks/combo/list ya; **checkbox/radio AP milik file diganti** tanda centang bawaan PDFium | ya |
+
+Catatan pengukuran:
+- PDFium hanya membuat AP saat render (`FPDF_FFLDraw`) untuk widget yang **belum punya** `/AP`; AP yang sudah ada (termasuk yang basi) tidak pernah ditulis ulang tanpa `/NeedAppearances`. Membuka ulang + menyimpan saja tidak membuat AP.
+- `render_form_data(false)` tidak bisa dipakai sebagai pengganti "viewer tanpa form": `FPDF_RenderPageBitmap` tidak pernah menggambar widget selama form handle ada (selalu 0 px, juga di file yang AP-nya benar). Karena itu bukti untuk viewer lain adalah isi AP di file (diperiksa dengan lopdf), bukan piksel.
+- Setelah jalur lopdf, getter pdfium-render membaca kembali semua nilai (`value()` teks/combo/list, `is_checked()` checkbox/radio).
+- Field di halaman `/Rotate 90` (`note`) mendapat AP dan terender seperti field lain. Fixture tidak punya `/MK /R`, jadi orientasi teks di halaman berputar tidak diperiksa.
+
+### Strategi per jenis untuk Task 2 (`form.rs`)
+
+Jangan pakai setter pdfium-render (`set_value`, `set_checked`) untuk menulis: AP lama tetap basi, checkbox ditulis sebagai string, radio tidak berubah. Semua penulisan nilai lewat **lopdf pada byte dokumen**, lalu PDFium membuat AP:
+
+1. **Teks (satu/multi-baris), combo, list**: di dict field (yang punya `/T`; untuk field dengan `/Kids` di induknya) set `/V` ke string, lalu hapus `/AP` dari setiap widget field itu. Multi-baris memakai `\n` di nilai. List: disarankan juga set `/I [indeks]` (belum diuji; PDFium sudah membaca `/V` tanpa `/I`).
+2. **Checkbox**: set `/V` dan `/AS` (widget) ke **name** state on (kunci `/AP /N` selain `/Off`, jangan diasumsikan `Yes`) atau `/Off`. AP tidak disentuh.
+3. **Radio**: set `/V` induk ke name state on anak terpilih; setiap anak `/AS` = state on-nya bila terpilih, selain itu `/Off`.
+4. **Kosongkan form**: teks/choice = hapus `/V` dan `/AP`; tombol = `/V /Off`, `/AS /Off`.
+5. Setelah lopdf: buka byte di PDFium, **render setiap halaman yang punya widget yang diubah** dengan `render_form_data(true)` (cukup 100×100, seperti `ensure_ap`), lalu `save_to_bytes`. Efek samping: widget lain di halaman itu yang belum punya AP ikut dibuatkan AP (tidak merugikan).
+6. **Jangan set `/NeedAppearances`**: PDFium lalu menimpa AP checkbox/radio milik file.
+7. Membaca nilai/opsi/jenis/read-only tetap lewat getter pdfium-render.
+
+Tidak ada jenis yang butuh fallback "tulis AP sendiri": jalur di atas menghasilkan AP berisi nilai baru untuk semua jenis di fixture.
+
+**lopdf sebagai dependency biasa** (dibuktikan sementara, Cargo.toml dikembalikan): `lopdf = { version = "0.48", default-features = false }` di `[dependencies]` gagal di wasm32 (`getrandom` 0.4 minta fitur `wasm_js`). Dengan tambahan
+
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+lopdf = { version = "0.48", default-features = false, features = ["wasm_js"] }
+```
+
+`cargo build -p pdf-core --target wasm32-unknown-unknown` dan build native lolos (tanpa `RUSTFLAGS` tambahan).
+
+Risiko terbuka untuk Task 2:
+- **Dokumen terenkripsi**: PDFium menyimpan ulang tetap terenkripsi (spike edit), jadi lopdf harus `load_mem_with_password` lalu mengenkripsi lagi saat menulis; belum diuji. Pilihan aman: tolak isi form di dokumen terenkripsi dengan toast sampai dibuktikan.
+- **Nilai non-ASCII**: `Object::string_literal` menulis byte apa adanya; nilai di luar PDFDocEncoding harus ditulis sebagai UTF-16BE dengan BOM. Belum diuji, termasuk apakah AP PDFium (Helvetica WinAnsi) bisa menampilkannya.
+- Field dengan `/Kids` untuk teks/choice (satu nilai, beberapa widget) tidak ada di fixture.
