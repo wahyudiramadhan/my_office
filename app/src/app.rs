@@ -2,7 +2,7 @@ use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
     settings::StoredSignature,
     sign_tool::{art, aspect, normalize, place},
-    form_tool::{can_clear, click, field_at, on_switch, panel_rows, row_opens_editor, Click, Editing, FieldQueue},
+    form_tool::{can_clear, click, field_at, on_switch, opens_fields, panel_rows, row_opens_editor, Click, Editing, FieldQueue},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
     layout::{
@@ -1024,6 +1024,16 @@ fn handle_response(ui: &MainWindow, st: &Rc<RefCell<AppState>>, r: Response) {
                         ui.invoke_show_toast("No text there".into());
                         return;
                     }
+                    // a field op aimed at a widget that has since moved (pdf-core matched name/export): nothing was written
+                    Err(pdf_core::CoreError::InvalidEdit(m)) if m == "the form changed, try again" => {
+                        s.field_open = None;
+                        ui.set_field_mode(0);
+                        if let Some(w) = &s.worker {
+                            w.send(Request::Fields(id));
+                        }
+                        ui.invoke_show_toast("The form changed — try again".into());
+                        return;
+                    }
                     Err(pdf_core::CoreError::InvalidEdit(m)) => {
                         ui.invoke_show_toast(format!("Couldn't edit: {m}").into());
                         return;
@@ -1330,7 +1340,14 @@ fn edit_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, a: crate::commands:
     };
     #[cfg(not(target_arch = "wasm32"))]
     let weak = Rc::downgrade(st);
+    if matches!(a, Save | SaveAs) {
+        commit_field(ui, st); // the typed value goes to the worker before the Save request (it answers in order)
+    }
     match a {
+        // a field op queued behind an edit in flight would reach the worker after the Save: the file would miss it
+        Save | SaveAs if st.borrow().field_queue.waiting(id) => {
+            ui.invoke_show_toast("Please wait…".into());
+        }
         RotatePagesCw | RotatePagesCcw | DeletePages | InsertPages | Undo | Redo if st.borrow().pending_edit.contains(&id) => {
             ui.invoke_show_toast("Please wait…".into());
         }
@@ -1495,7 +1512,7 @@ fn commit_field(ui: &MainWindow, st: &RefCell<AppState>) {
 
 /// Sends a field edit, or queues it behind the document's edit in flight (sent when that one is answered).
 fn edit_field(ui: &MainWindow, st: &RefCell<AppState>, doc: DocId, f: &FieldInfo, value: pdf_core::FieldValue) {
-    let op = EditOp::SetField { page: f.page, index: f.index, value };
+    let op = EditOp::SetField { page: f.page, index: f.index, name: f.name.clone(), export: f.export.clone(), value };
     let now = {
         let s = &mut *st.borrow_mut();
         let busy = s.pending_edit.contains(&doc);
@@ -1949,8 +1966,9 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_pointer_down, |ui, st, page, x, y| {
         commit_field(&ui, st);
         let tool = ui.get_tool();
-        // fields open with Select (and in Read mode, which keeps Select) and Fill & Sign; a field click starts no text selection
-        if tool == "select" || tool == "sign" {
+        // fields open with Select (and in Read mode, which keeps Select) and unarmed Fill & Sign; a field click starts no
+        // text selection
+        if opens_fields(&tool, ui.get_sign_armed()) {
             let hit = {
                 let s = st.borrow();
                 page_point(&s, page, x, y).and_then(|(d, i, p)| field_at(s.fields.get(&d)?, i, p).map(|k| (d, k)))
@@ -2253,6 +2271,7 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
             if s.borrow().exiting {
                 return slint::CloseRequestResponse::KeepWindowShown; // its dialogs are already on the way
             }
+            commit_field(&ui, &s); // a value still being typed counts as unsaved
             let any = { let b = s.borrow(); b.tabs.tabs.iter().any(|t| unsaved(&b, t.doc.id)) };
             if !any {
                 return slint::CloseRequestResponse::HideWindow;

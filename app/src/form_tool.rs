@@ -3,12 +3,19 @@ use pdf_core::{DocId, EditOp, FieldInfo, FieldKind, FieldValue};
 use std::collections::{HashMap, VecDeque};
 
 /// Index in `fields` of the topmost (last) field on `page` whose box, grown by 2 pt, holds `pt`.
+/// Kinds the app cannot fill (push buttons, signature fields) are skipped, so clicks there reach what is below.
 pub fn field_at(fields: &[FieldInfo], page: u16, pt: (f32, f32)) -> Option<usize> {
     const TOL: f32 = 2.0;
     fields.iter().rposition(|f| {
         let r = f.rect;
-        f.page == page && pt.0 >= r.x - TOL && pt.0 <= r.x + r.w + TOL && pt.1 >= r.y - TOL && pt.1 <= r.y + r.h + TOL
+        f.kind != FieldKind::Other && f.page == page && pt.0 >= r.x - TOL && pt.0 <= r.x + r.w + TOL && pt.1 >= r.y - TOL && pt.1 <= r.y + r.h + TOL
     })
+}
+
+/// Whether a page click with `tool` opens the field under it: Select, and Fill & Sign unless a signature is armed
+/// (then the click places the signature, also on a field).
+pub fn opens_fields(tool: &str, sign_armed: bool) -> bool {
+    tool == "select" || (tool == "sign" && !sign_armed)
 }
 
 /// A text field open for typing: `field` indexes the document's field list.
@@ -116,6 +123,11 @@ impl FieldQueue {
         self.0.get_mut(&doc)?.pop_front()
     }
 
+    /// Ops of `doc` still wait here (not yet sent to the worker).
+    pub fn waiting(&self, doc: DocId) -> bool {
+        self.0.get(&doc).is_some_and(|q| !q.is_empty())
+    }
+
     /// The document was closed: its queued ops are dropped.
     pub fn clear(&mut self, doc: DocId) {
         self.0.remove(&doc);
@@ -156,6 +168,23 @@ mod tests {
         assert_eq!(field_at(&f, 0, (15.0, 33.0)), None);
         assert_eq!(field_at(&f, 2, (15.0, 15.0)), None); // no field on that page
         assert_eq!(field_at(&f, 1, (15.0, 15.0)), Some(2));
+    }
+
+    #[test]
+    fn field_at_skips_fields_the_app_cannot_fill() {
+        let t = FieldKind::Text { multiline: false };
+        let f = [field(0, 0.0, 0.0, 99.0, 99.0, t), field(0, 10.0, 10.0, 50.0, 20.0, FieldKind::Other)];
+        assert_eq!(field_at(&f, 0, (15.0, 15.0)), Some(0)); // the /Sig box on top is passed through
+        assert_eq!(field_at(&f[1..], 0, (15.0, 15.0)), None);
+    }
+
+    #[test]
+    fn armed_signature_wins_over_fields() {
+        assert!(opens_fields("select", false));
+        assert!(opens_fields("select", true)); // armed only matters for Fill & Sign
+        assert!(opens_fields("sign", false));
+        assert!(!opens_fields("sign", true));
+        assert!(!opens_fields("comment", false));
     }
 
     #[test]
@@ -250,7 +279,7 @@ mod tests {
 
     #[test]
     fn field_queue_waits_for_edited_in_order() {
-        let op = |t: &str| EditOp::SetField { page: 0, index: 1, value: FieldValue::Text(t.into()) };
+        let op = |t: &str| EditOp::SetField { page: 0, index: 1, name: "f".into(), export: String::new(), value: FieldValue::Text(t.into()) };
         let text = |o: Option<EditOp>| match o {
             Some(EditOp::SetField { value: FieldValue::Text(t), .. }) => Some(t),
             _ => None,
@@ -258,11 +287,14 @@ mod tests {
         let (a, b) = (DocId(1), DocId(2));
         let mut q = FieldQueue::default();
         assert_eq!(text(q.push(a, op("1"), false)).as_deref(), Some("1")); // idle: send now
+        assert!(!q.waiting(a));
         assert!(q.push(a, op("2"), true).is_none()); // busy: queued
+        assert!(q.waiting(a) && !q.waiting(b)); // Save of `a` must wait
         assert!(q.push(a, op("3"), false).is_none()); // queue not empty: stays behind "2"
         assert_eq!(text(q.push(b, op("x"), false)).as_deref(), Some("x")); // other documents are independent
         assert_eq!(text(q.next(a)).as_deref(), Some("2"));
         assert_eq!(text(q.next(a)).as_deref(), Some("3"));
+        assert!(!q.waiting(a));
         assert!(q.next(a).is_none());
         assert!(q.push(a, op("4"), true).is_none());
         q.clear(a);

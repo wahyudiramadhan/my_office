@@ -33,6 +33,8 @@ fn set(
         EditOp::SetField {
             page: f.page,
             index: f.index,
+            name: f.name.clone(),
+            export: f.export.clone(),
             value,
         },
     )
@@ -313,6 +315,8 @@ fn rejects_read_only_and_bad_choice() {
             EditOp::SetField {
                 page: 0,
                 index: 99,
+                name: "x".into(),
+                export: String::new(),
                 value: FieldValue::Text("X".into()),
             },
         )
@@ -326,6 +330,8 @@ fn rejects_read_only_and_bad_choice() {
             EditOp::SetField {
                 page: 0,
                 index: 0,
+                name: "x".into(),
+                export: String::new(),
                 value: FieldValue::Text("X".into()),
             },
         )
@@ -393,6 +399,8 @@ fn value_goes_to_the_field_owning_several_widgets() {
         EditOp::SetField {
             page: 0,
             index: 1,
+            name: "dup".into(),
+            export: String::new(),
             value: FieldValue::Text("Budi".into()),
         },
     )
@@ -550,6 +558,8 @@ fn radio_selects_only_the_chosen_button_unless_in_unison() {
             EditOp::SetField {
                 page: 0,
                 index: 1,
+                name: "r".into(),
+                export: "A".into(),
                 value: FieldValue::Checked(true),
             },
         )
@@ -566,4 +576,97 @@ fn radio_buttons_have_export_names() {
     let names: Vec<_> = f.iter().filter(|x| x.kind == FieldKind::Radio).map(|x| x.export.as_str()).collect();
     assert_eq!(names, ["S", "M", "L"]);
     assert!(f.iter().filter(|x| x.kind != FieldKind::Radio).all(|x| x.export.is_empty()));
+}
+
+/// form.pdf with a Note annotation in front of page 0's widgets in /Annots.
+fn note_first_form_pdf() -> Vec<u8> {
+    use lopdf::{dictionary, Object};
+    let mut d = lopdf::Document::load(fixture("form.pdf")).unwrap();
+    let page = d.get_pages()[&1];
+    let note = d.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Text", "F" => 4,
+        "Rect" => vec![500.into(), 750.into(), 520.into(), 770.into()], "Contents" => Object::string_literal("hi") });
+    let p = d.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    let mut annots = match p.get(b"Annots").unwrap() {
+        Object::Array(a) => a.clone(),
+        o => panic!("/Annots by reference: {o:?}"),
+    };
+    annots.insert(0, note.into());
+    p.set("Annots", annots);
+    let mut out = vec![];
+    d.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn stale_field_index_after_annot_delete_is_refused() {
+    let mut s = store();
+    let id = s
+        .open_bytes("n.pdf", note_first_form_pdf(), None)
+        .unwrap()
+        .id;
+    let before = s.fields(id).unwrap();
+    // two editable text fields next to each other in /Annots: a stale index of the first names the second
+    let k = (0..before.len() - 1)
+        .find(|&k| {
+            let (a, b) = (&before[k], &before[k + 1]);
+            a.page == 0
+                && b.page == 0
+                && b.index == a.index + 1
+                && !a.read_only
+                && !b.read_only
+                && matches!(a.kind, FieldKind::Text { .. })
+                && matches!(b.kind, FieldKind::Text { .. })
+        })
+        .expect("two adjacent text fields");
+    let stale = before[k].clone();
+    s.edit(id, EditOp::DeleteAnnot { page: 0, index: 0 })
+        .unwrap();
+    let after_delete = s.bytes(id).unwrap().to_vec();
+    let r = s.edit(
+        id,
+        EditOp::SetField {
+            page: stale.page,
+            index: stale.index,
+            name: stale.name.clone(),
+            export: stale.export.clone(),
+            value: FieldValue::Text("Budi".into()),
+        },
+    );
+    assert!(
+        matches!(r, Err(CoreError::InvalidEdit(_))),
+        "{:?}",
+        r.map(|_| ())
+    );
+    assert_eq!(s.bytes(id).unwrap(), after_delete, "nothing written");
+    assert!(s.fields(id).unwrap().iter().all(|f| f.value != "Budi"));
+    s.undo(id).unwrap(); // the only undo step is the delete
+    assert!(!s.can_undo(id));
+}
+
+#[test]
+fn radio_with_another_buttons_export_is_refused() {
+    let (mut s, id) = open("form.pdf", None);
+    let m = field(&s, id, "size", 1);
+    let r = s.edit(
+        id,
+        EditOp::SetField {
+            page: m.page,
+            index: m.index,
+            name: m.name,
+            export: "L".into(),
+            value: FieldValue::Checked(true),
+        },
+    );
+    assert!(
+        matches!(r, Err(CoreError::InvalidEdit(_))),
+        "{:?}",
+        r.map(|_| ())
+    );
+    assert!(!s.can_undo(id));
+}
+
+#[test]
+fn doc_without_form_lists_no_fields() {
+    let (s, id) = open("hello-3p.pdf", None);
+    assert!(s.fields(id).unwrap().is_empty());
 }

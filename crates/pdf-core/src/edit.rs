@@ -21,8 +21,9 @@ pub enum EditOp {
     /// end of the page's /Annots: its index changes.
     SetAnnotText { page: u16, index: u32, text: String },
     DeleteAnnot { page: u16, index: u32 },
-    /// `index`: the widget's index in the page's /Annots (`FieldInfo.index`).
-    SetField { page: u16, index: u32, value: FieldValue },
+    /// `index`: the widget's index in the page's /Annots (`FieldInfo.index`). `name`/`export`: the field's
+    /// `FieldInfo.name`/`export`; refused when the widget at (page, index) no longer has them (the form shifted).
+    SetField { page: u16, index: u32, name: String, export: String, value: FieldValue },
     /// Empties every field except read-only ones.
     ClearForm,
 }

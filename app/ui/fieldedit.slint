@@ -1,4 +1,4 @@
-import { Palette } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 
 // Typing into a text field, laid over the field's box. Enter (one line) = accepted, Escape = cancel.
 export component FieldEdit inherits Rectangle {
@@ -44,7 +44,8 @@ export component FieldEdit inherits Rectangle {
 export component FieldOptions inherits Rectangle {
     in property <[string]> options;
     callback choose(int);
-    height: col.preferred-height;
+    // long lists (a country combo) scroll inside a capped box
+    height: min(col.preferred-height, 260px);
     background: Palette.background;
     border-width: 1px;
     border-color: Palette.border;
@@ -52,22 +53,25 @@ export component FieldOptions inherits Rectangle {
     drop-shadow-color: #00000033;
     // clicks in the gaps must not reach the page below
     TouchArea { }
-    col := VerticalLayout {
-        padding: 2px;
-        for o[i] in root.options: Rectangle {
-            height: 26px;
-            background: ta.has-hover ? Palette.accent-background.with-alpha(0.2) : transparent;
-            accessible-role: button;
-            accessible-label: o;
-            accessible-action-default => { root.choose(i); }
-            Text {
-                x: 8px;
-                width: parent.width - 16px;
-                text: o;
-                vertical-alignment: center;
-                overflow: elide;
+    sc := ScrollView {
+        col := VerticalLayout {
+            width: sc.visible-width;
+            padding: 2px;
+            for o[i] in root.options: Rectangle {
+                height: 26px;
+                background: ta.has-hover ? Palette.accent-background.with-alpha(0.2) : transparent;
+                accessible-role: button;
+                accessible-label: o;
+                accessible-action-default => { root.choose(i); }
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: o;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ta := TouchArea { clicked => { root.choose(i); } }
             }
-            ta := TouchArea { clicked => { root.choose(i); } }
         }
     }
 }

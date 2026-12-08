@@ -304,11 +304,20 @@ pub(crate) fn apply(doc: &mut PdfDocument, op: EditOp, pw: Option<&str>) -> Resu
     };
     let mut touched = vec![];
     match op {
-        EditOp::SetField { page, index, value } => {
+        EditOp::SetField {
+            page,
+            index,
+            name,
+            export,
+            value,
+        } => {
             let f = fields
                 .iter()
                 .find(|f| f.page == page && f.index == index)
                 .ok_or_else(|| invalid("not a form field"))?;
+            if f.name != name || f.export != export {
+                return Err(invalid("the form changed, try again"));
+            }
             if f.read_only {
                 return Err(invalid("field is read-only"));
             }
@@ -371,6 +380,9 @@ impl DocStore {
         let e = self.docs.get(&id).ok_or(CoreError::UnknownDoc(id.0))?;
         let _g = lock();
         let mut out = list(&e.doc)?;
+        if out.is_empty() {
+            return Ok(out); // no form: skip the whole-file lopdf parse
+        }
         // /TU is not exposed by pdfium-render; read it with lopdf (labels fall back to names if that fails).
         if let Ok(d) = load(&e.bytes, e.password.as_deref(), false) {
             let table = annots(&d);

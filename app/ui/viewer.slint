@@ -139,7 +139,6 @@ export component DocumentView inherits Rectangle {
             cancel => { root.field-cancel(); }
         }
 
-        // shortcut: a long option list is not scrollable; add a ScrollView if real forms need one
         if root.field-mode == 2: FieldOptions {
             x: root.field-box.x + max(0px, (sv.visible-width - root.content-width) / 2);
             y: root.field-box.y + root.field-box.h;
