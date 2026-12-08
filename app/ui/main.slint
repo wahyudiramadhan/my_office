@@ -15,6 +15,7 @@ import { ToolStrip } from "toolstrip.slint";
 import { GridItem, Organize } from "organize.slint";
 import { CommandPaletteBody } from "palette.slint";
 import { AnnotEditorBody, AnnotPopover } from "annotpop.slint";
+import { SignPad } from "signdialog.slint";
 
 export { AnnotRow, CommandItem, FormRow, GridItem, HighlightRect, OutlineRow, PageItem, RecentRow, TabRow, ThumbItem }
 
@@ -222,7 +223,14 @@ export component MainWindow inherits Window {
     in property <[CommandItem]> tools;
     in-out property <bool> left-open: true;
     in-out property <string> right-panel: "" /* "" | "comments" | "bookmarks" | "pages" | "form" | "layers" | "attachments" */;
-    in-out property <string> tool: "select"; // "select" | "hand" | "comment" | "highlight" | "pen" | "draw" | "stamp"
+    in-out property <string> tool: "select"; // "select" | "hand" | "comment" | "highlight" | "pen" | "draw" | "stamp" | "sign"
+    // Fill & Sign placement mode: the next click or drag on a page places the signature
+    in-out property <bool> sign-armed;
+    changed tool => {
+        root.sign-armed = false;
+    }
+    callback sign-clicked();
+    callback change-signature();
     in-out property <string> markup-style: "highlight"; // "highlight" | "underline" | "strikeout"
     in-out property <string> draw-shape: "square"; // "square" | "textbox"
     // indexes into annot_tool::COLORS / STAMPS
@@ -319,6 +327,10 @@ export component MainWindow inherits Window {
             // kept alive while Home shows so the view size and Rust state are not reset
             visible: !root.show-home;
             key-pressed(e) => {
+                if e.text == Key.Escape && root.sign-armed {
+                    root.sign-armed = false;
+                    return accept;
+                }
                 if e.text == Key.Escape && root.tool != "select" {
                     root.tool = "select";
                     return accept;
@@ -413,7 +425,7 @@ export component MainWindow inherits Window {
                                 }
                                 field-choose(i) => { root.field-choose(i); }
                                 hand: root.tool == "hand";
-                                drawing: root.tool == "comment" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp";
+                                drawing: root.tool == "comment" || root.tool == "pen" || root.tool == "draw" || root.tool == "stamp" || root.sign-armed;
                                 hand-down => { keys.focus(); }
                                 pointer-down(p, x, y) => {
                                     keys.focus(); // so Ctrl/Cmd+C reaches the shortcut handler
@@ -435,6 +447,9 @@ export component MainWindow inherits Window {
                                     ink-color <=> root.ink-color;
                                     text-color <=> root.text-color;
                                     stamp-index <=> root.stamp-index;
+                                    sign-armed: root.sign-armed;
+                                    sign-clicked => { root.sign-clicked(); }
+                                    change-signature => { root.change-signature(); }
                                 }
                             }
                         }
@@ -593,6 +608,46 @@ export component MainWindow inherits Window {
                 editor.close();
                 root.refocus();
                 root.annot-editor-done(ok, t);
+            }
+        }
+    }
+
+    // "Create signature": the drawn ink lives in Rust (sign-ink is its SVG path)
+    in property <string> sign-ink;
+    callback sign-stroke-down(length, length);
+    callback sign-stroke-move(length, length);
+    callback sign-clear();
+    callback sign-save(string /* "draw" | "type" */, string /* typed text */);
+    public function open-sign() {
+        sign.show();
+    }
+    sign := PopupWindow {
+        width: 432px;
+        height: sign-body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: topbar.height + 80px;
+        close-policy: no-auto-close;
+        sign-body := DialogCard {
+            width: parent.width;
+            title: @tr("Create signature");
+            cancel => {
+                sign.close();
+                root.refocus();
+            }
+            SignPad {
+                ink-path: root.sign-ink;
+                stroke-down(x, y) => { root.sign-stroke-down(x, y); }
+                stroke-move(x, y) => { root.sign-stroke-move(x, y); }
+                clear => { root.sign-clear(); }
+                cancel => {
+                    sign.close();
+                    root.refocus();
+                }
+                save(t, s) => {
+                    sign.close();
+                    root.refocus();
+                    root.sign-save(t, s);
+                }
             }
         }
     }

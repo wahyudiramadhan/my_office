@@ -1,5 +1,7 @@
 use crate::{
     annot_tool::{annot_at, drag_rect, is_drag, preview_path, rows, thin_points, Pending, Stroke, COLORS, STAMPS},
+    settings::StoredSignature,
+    sign_tool::{art, aspect, normalize, place},
     form_tool::{can_clear, click, field_at, on_switch, panel_rows, row_opens_editor, Click, Editing, FieldQueue},
     home,
     geometry::{rotate_rect, run_at, selected_text, unrotate_point},
@@ -113,6 +115,10 @@ pub struct AppState {
     field_open: Option<(DocId, FieldInfo, Option<Editing>)>,
     /// Field edits waiting for the document's edit in flight (typed text must not be lost to "Please wait…").
     field_queue: FieldQueue,
+    /// The signature placed by Fill & Sign: from the settings, or saved this session (kept even if the settings could not be written).
+    signature: Option<StoredSignature>,
+    /// Strokes drawn in the "Create signature" canvas (canvas px).
+    sign_ink: Vec<Vec<(f32, f32)>>,
     /// Bumped when search hits or the selection change; part of `hl_sig`.
     hl_gen: u64,
     /// What the highlights model was last built for, so scrolling inside the same pages skips the rebuild.
@@ -202,6 +208,8 @@ impl AppState {
             fields_hidden: HashSet::new(),
             field_open: None,
             field_queue: FieldQueue::default(),
+            signature: None,
+            sign_ink: Vec::new(),
             hl_gen: 0,
             hl_sig: None,
             pending_blank: false,
@@ -1557,10 +1565,13 @@ fn stroke_move(ui: &MainWindow, s: &mut AppState, page: i32, x: f32, y: f32) {
     k.px.push((x, y));
     k.pt.push(p);
     let tool = ui.get_tool();
-    if tool == "pen" || tool == "draw" {
-        ui.set_preview_path(preview_path(&k.px, origin, tool == "draw").into());
+    if tool == "pen" || tool == "draw" || tool == "sign" {
+        ui.set_preview_path(preview_path(&k.px, origin, tool != "pen").into());
         let text_box = tool == "draw" && ui.get_draw_shape() == "textbox";
-        let [r, g, b] = color_at(if text_box { ui.get_text_color() } else { ui.get_ink_color() });
+        let [r, g, b] = match tool.as_str() {
+            "sign" => [0x1B, 0x3A, 0x8C],
+            _ => color_at(if text_box { ui.get_text_color() } else { ui.get_ink_color() }),
+        };
         ui.set_preview_color(slint::Color::from_rgb_u8(r, g, b));
     }
 }
@@ -1606,6 +1617,12 @@ fn annot_up(ui: &MainWindow, st: &Rc<RefCell<AppState>>, k: Stroke) {
             } else {
                 add_annot(ui, st, k.doc, k.page, NewAnnot::Square { rect, color: color_at(ui.get_ink_color()) });
             }
+        }
+        "sign" => {
+            let Some(sig) = st.borrow().signature.clone() else { return };
+            let drag = is_drag(k.px[0], k.px[k.px.len() - 1]).then(|| drag_rect(a, b));
+            ui.set_sign_armed(false);
+            add_annot(ui, st, k.doc, k.page, NewAnnot::Signature { rect: place(aspect(&sig), a, drag), art: art(&sig) });
         }
         _ => {}
     }
@@ -1795,6 +1812,7 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
         AnnotPen => annot_tool(ui, "pen"),
         AnnotDraw => annot_tool(ui, "draw"),
         AddStamp => annot_tool(ui, "stamp"),
+        FillSign => annot_tool(ui, "sign"),
         AddComments => {
             annot_tool(ui, "comment");
             ui.set_right_panel("comments".into());
@@ -1809,6 +1827,18 @@ fn run_command(ui: &MainWindow, st: &Rc<RefCell<AppState>>, id: &str) {
             });
         }
     }
+}
+
+/// Opens "Create signature" with an empty canvas.
+fn open_sign(ui: &MainWindow, st: &RefCell<AppState>) {
+    st.borrow_mut().sign_ink.clear();
+    set_sign_ink(ui, &st.borrow());
+    ui.invoke_open_sign();
+}
+
+fn set_sign_ink(ui: &MainWindow, s: &AppState) {
+    let paths: Vec<String> = s.sign_ink.iter().filter(|k| k.len() > 1).map(|k| preview_path(k, (0.0, 0.0), false)).collect();
+    ui.set_sign_ink(paths.join(" ").trim().into());
 }
 
 /// Picks an annotation tool; Read mode has no tools, so it is left for All tools (as opening a panel does).
@@ -1919,8 +1949,8 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
     on!(on_pointer_down, |ui, st, page, x, y| {
         commit_field(&ui, st);
         let tool = ui.get_tool();
-        // fields open with Select (and in Read mode, which keeps Select); a field click starts no text selection
-        if tool == "select" {
+        // fields open with Select (and in Read mode, which keeps Select) and Fill & Sign; a field click starts no text selection
+        if tool == "select" || tool == "sign" {
             let hit = {
                 let s = st.borrow();
                 page_point(&s, page, x, y).and_then(|(d, i, p)| field_at(s.fields.get(&d)?, i, p).map(|k| (d, k)))
@@ -1929,8 +1959,11 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
                 return open_field(&ui, st, doc, k);
             }
         }
-        if matches!(tool.as_str(), "comment" | "stamp" | "pen" | "draw") {
+        if matches!(tool.as_str(), "comment" | "stamp" | "pen" | "draw") || (tool == "sign" && ui.get_sign_armed()) {
             return annot_down(&ui, st, &tool, page, x, y);
+        }
+        if tool == "sign" {
+            return; // nothing armed: a click outside a field does nothing
         }
         if tool == "select" {
             // Read mode views only: annotations are not picked there
@@ -2285,6 +2318,44 @@ pub fn setup(ui: &MainWindow, file: Option<PathBuf>) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = (st, _ui);
+    });
+    st.borrow_mut().signature = crate::settings::load().signature;
+    on!(on_sign_clicked, |ui, st| {
+        let has = st.borrow().signature.is_some();
+        if has {
+            ui.set_sign_armed(!ui.get_sign_armed());
+        } else {
+            open_sign(&ui, st);
+        }
+    });
+    on!(on_change_signature, |ui, st| open_sign(&ui, st));
+    on!(on_sign_stroke_down, |ui, st, x, y| {
+        st.borrow_mut().sign_ink.push(vec![(x, y)]);
+        set_sign_ink(&ui, &st.borrow());
+    });
+    on!(on_sign_stroke_move, |ui, st, x, y| {
+        if let Some(k) = st.borrow_mut().sign_ink.last_mut() {
+            k.push((x, y));
+        }
+        set_sign_ink(&ui, &st.borrow());
+    });
+    on!(on_sign_clear, |ui, st| {
+        st.borrow_mut().sign_ink.clear();
+        set_sign_ink(&ui, &st.borrow());
+    });
+    on!(on_sign_save, |ui, st, tab, text| {
+        let sig = match tab.as_str() {
+            "type" => Some(text.trim()).filter(|t| !t.is_empty()).map(|t| StoredSignature::Typed { text: t.into() }),
+            _ => normalize(&st.borrow().sign_ink.iter().map(|k| thin_points(k, 1.0)).collect::<Vec<_>>()),
+        };
+        let Some(sig) = sig else { return };
+        st.borrow_mut().signature = Some(sig.clone());
+        let mut s = crate::settings::load();
+        s.signature = Some(sig);
+        if let Err(e) = crate::settings::save(&s) {
+            ui.invoke_show_toast(format!("Couldn't save the signature: {e}").into());
+        }
+        ui.set_sign_armed(true);
     });
     on!(on_confirm_done, |ui, st, id, choice| confirmed(&ui, st, DocId(id as u64), &choice));
     on!(on_recent_query_changed, |ui, st, _q| refresh_recent(&ui, &st.borrow()));

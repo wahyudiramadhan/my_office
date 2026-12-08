@@ -63,6 +63,7 @@ pub enum Action {
     AnnotDraw,
     AddComments,
     AddStamp,
+    FillSign,
     Author,
 }
 
@@ -214,6 +215,7 @@ pub fn action(id: &str) -> Option<Action> {
         "annot.draw" => AnnotDraw,
         "tool.comments" => AddComments,
         "tool.stamp" => AddStamp,
+        "tool.fill-sign" => FillSign,
         "app.author" => Author,
         _ => return None,
     })
@@ -304,7 +306,7 @@ mod tests {
             "page.rotate-cw", "page.rotate-ccw", "page.delete", "page.insert", "page.extract",
             "page.split", "file.save", "file.save-as", "edit.undo", "edit.redo",
             "annot.comment", "annot.highlight", "annot.pen", "annot.draw", "tool.comments",
-            "tool.stamp", "app.author",
+            "tool.stamp", "tool.fill-sign", "app.author",
         ];
         for c in all() {
             assert_eq!(action(c.id).is_some(), active.contains(&c.id), "{}", c.id);

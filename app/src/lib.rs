@@ -16,6 +16,7 @@ pub mod web;
 pub mod search_nav;
 pub mod settings;
 pub mod shortcuts;
+pub mod sign_tool;
 pub mod sidebar;
 pub mod tabs;
 pub mod worker;
