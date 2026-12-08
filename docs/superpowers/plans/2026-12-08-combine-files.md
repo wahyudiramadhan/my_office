@@ -74,7 +74,7 @@
   - `#[wasm_bindgen] pub fn combine_add_pdf(name: String, bytes: Vec<u8>) -> Result<(), JsValue>` di `web/src/lib.rs` (pola `insert_pdf`: `invoke_from_event_loop`).
   - Slint `MainWindow`: `in property <[string]> combine-names`, `in property <bool> combine-busy`, callback `combine-add()`, `combine-move(int /* index */, int /* -1 | 1 */)`, `combine-remove(int)`, `combine-run()`, `combine-cancel()`, `public function open-combine()`, `public function close-combine()`.
 
-- [ ] **Step 1: Test perintah gagal dulu**: tambahkan `"tool.combine"` ke `active` di `commands.rs::only_listed_commands_are_active`; jalankan `cargo test -p my_office only_listed` → FAIL.
+- [ ] **Step 1: Test perintah gagal dulu**: tambahkan `"tool.combine"` ke `active` di `commands.rs::only_listed_commands_are_active`; jalankan `cargo test -p my-office only_listed` → FAIL.
 
 - [ ] **Step 2: `commands.rs`**: varian `Combine`, mapping `"tool.combine" => Combine`. Test lolos.
 
@@ -97,7 +97,7 @@
 - [ ] **Step 7: Verifikasi**:
   - `cargo test --workspace` lolos
   - `cargo clippy --workspace --all-targets -- -D warnings` bersih
-  - `cargo clippy -p my_office -p web --target wasm32-unknown-unknown -- -D warnings` bersih (nama paket sesuai `Cargo.toml`)
+  - `cargo clippy -p my-office -p my-office-web --target wasm32-unknown-unknown -- -D warnings` bersih
 
 - [ ] **Step 8: Commit** `feat(app): combine files dialog on desktop and web`
 
