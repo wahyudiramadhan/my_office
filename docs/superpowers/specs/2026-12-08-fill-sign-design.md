@@ -120,3 +120,15 @@ Risiko terbuka untuk Task 2:
 - **Dokumen terenkripsi**: PDFium menyimpan ulang tetap terenkripsi (spike edit), jadi lopdf harus `load_mem_with_password` lalu mengenkripsi lagi saat menulis; belum diuji. Pilihan aman: tolak isi form di dokumen terenkripsi dengan toast sampai dibuktikan.
 - **Nilai non-ASCII**: `Object::string_literal` menulis byte apa adanya; nilai di luar PDFDocEncoding harus ditulis sebagai UTF-16BE dengan BOM. Belum diuji, termasuk apakah AP PDFium (Helvetica WinAnsi) bisa menampilkannya.
 - Field dengan `/Kids` untuk teks/choice (satu nilai, beberapa widget) tidak ada di fixture.
+
+## Hasil uji terima (Task 7)
+
+Diuji di build web (`trunk serve --release`), tema terang dan gelap, dengan `form.pdf` (halaman 2 ber-`/Rotate 90`) dan `hello-3p.pdf`.
+
+- Isi semua jenis field: teks (`name`), teks multibaris (`address`, dengan Enter), checkbox, radio (`M`), combo (`Malaysia`), list (`Indonesian`) dan `note` di halaman `/Rotate 90` (teks terputar ikut halaman, tepat di kotaknya). Mengetik di `name` lalu langsung klik checkbox tanpa Enter: kedua nilai masuk (antrean edit field). Save → unduhan 8739 byte → buka dari Recent: semua nilai ada, dan panel Form (tema gelap) menampilkan nilai yang sama. Clear form mengosongkan semua kecuali `id` (read-only); satu Undo mengembalikan semuanya dan dokumen tidak dirty.
+- Tanda tangan: gambar (Draw) dan ketik (Type, Enter = Save) tersimpan di `localStorage["my-office.settings"]` (`Strokes` / `Typed`); setelah reload halaman tanda tangan ketik masih ada. Ditempel dengan drag (halaman 1) dan klik (halaman `/Rotate 90`, tegak seperti tampilannya). Save + buka ulang dari Recent: posisi dan bentuk sama. Panel Comments memuat dua entri "Signature"; hapus satu + Undo memulihkannya. Pada `hello-3p.pdf` (tanpa banner) tanda tangan + Ink + Organize pages tampil dan Save berhasil.
+- Esc pada tab Draw dialog tanda tangan: sebelumnya **tidak menutup** dialog (fokus tidak berada di dalam `FocusScope` kartu). Diperbaiki dengan memberi fokus ke `FocusScope` kosong di kanvas saat dialog dibuka dan saat goresan dimulai; sekarang Esc menutup dialog, juga setelah menggambar.
+- Regresi: seleksi teks, alat Ink, pencarian (palette "Search text"), Organize pages, Undo/Save lewat palette semua jalan.
+- Byte hasil Save (diperiksa dengan `lopdf`): `form.pdf` — `name`, `address`, `agree` (`/V /Yes`, `/AS /Yes`), radio `/AS /M`, `country`, `lang`, `note` punya `/AP /N`, begitu juga kedua Stamp "Signature" (`/Contents (Signature)`); `hello-3p.pdf` — Ink dan Stamp punya `/AP /N`. Nilai: `Budi`, `Jl\nS`, `Malaysia`, `Indonesian`, `Rot`.
+- Belum diverifikasi: membuka file hasil di viewer Chrome/Safari/Acrobat (panel browser tidak bisa memuat blob URL; viewer lain tidak tersedia); nilai non-ASCII dan `Settings.signature` rusak hanya diuji lewat unit test (aksi `key` tidak bisa mengetik "é"); render piksel setelah Save hanya lewat unit test.
+- Catatan: mengklik ikon tema atau panel saat jendela sempit mengubah tata letak; tombol "Highlight fields" bisa mati sesudah dua kali klik (bukan cacat).
